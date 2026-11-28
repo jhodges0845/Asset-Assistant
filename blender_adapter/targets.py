@@ -46,7 +46,7 @@ def _is_generated_texture(image):
 
 
 @contextmanager
-def _stage_generated_animation_tracks(root, *, zero_start=False):
+def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
     """Temporarily stash generated clips as one NLA track each for engine export.
 
     Blender keeps one action active for editing/preview. Engine files need a clip
@@ -61,7 +61,7 @@ def _stage_generated_animation_tracks(root, *, zero_start=False):
     if rig is None:
         yield False
         return
-    actions = generated_actions(root)
+    actions = generated_actions(root) if actions is None else actions
     if not actions:
         yield False
         return
@@ -108,6 +108,24 @@ def _stage_generated_animation_tracks(root, *, zero_start=False):
         data.action = previous_action
         if previous_action is not None and previous_slot is not None and hasattr(data, 'action_slot'):
             data.action_slot = previous_slot
+
+
+def _check_fractional_fbx_dependencies(root, scene, actions):
+    """Do not reinterpret artist-owned time dependencies when resampling clips."""
+    from .fbx_timebase import timebase_scale
+    if timebase_scale([tuple(action.frame_range) for action in actions], scene.render.fps) == 1:
+        return
+    rig = base_asset_rig(root)
+    for obj in asset_objects(root):
+        animation = obj.animation_data
+        if (obj.constraints or (animation and (animation.drivers or animation.nla_tracks))
+                or (obj != rig and animation and animation.action)
+                or (obj.type == 'ARMATURE' and any(b.constraints for b in obj.pose.bones))
+                or any(mod.type != 'ARMATURE' for mod in obj.modifiers)
+                or (obj.data and getattr(obj.data, 'animation_data', None))
+                or (obj.type == 'MESH' and obj.data.shape_keys)):
+            raise RuntimeError('Fractional FBX timing requires plain generated rig animation; '
+                               'existing constraints, modifiers and other animation are preserved.')
 
 
 def _export_gltf(options, root):
@@ -412,11 +430,16 @@ class FBXAdapter(BlenderOutputAdapter):
 
     def write(self, options, root, context):
         import bpy
-        with _stage_generated_animation_tracks(root) as staged:
-            if staged:
-                options = dict(options)
-                options['bake_anim_use_nla_strips'] = True
-            return bpy.ops.export_scene.fbx(**options)
+        from .animation import generated_actions
+        from .fbx_timebase import staged_timebase
+        actions = tuple(generated_actions(root))
+        _check_fractional_fbx_dependencies(root, context.scene, actions)
+        with staged_timebase(context.scene, actions) as (copies, scale):
+            with _stage_generated_animation_tracks(root, actions=copies) as staged:
+                if staged:
+                    options = dict(options)
+                    options['bake_anim_use_nla_strips'] = True
+                return bpy.ops.export_scene.fbx(**options)
 
 
 class UnityAdapter(FBXAdapter):
@@ -466,7 +489,23 @@ class UnrealAdapter(FBXAdapter):
             # must survive temporary staging cleanup just like the model FBX.
             options['path_mode'] = 'COPY'
             options['embed_textures'] = True
-            return bpy.ops.export_scene.fbx(**options)
+            from .fbx_timebase import staged_timebase
+            data = rig.animation_data
+            original = data.action
+            slot = getattr(data, 'action_slot', None)
+            _check_fractional_fbx_dependencies(root, context.scene, [original])
+            with staged_timebase(context.scene, [original]) as (copies, scale):
+                try:
+                    data.action = copies[0]
+                    if hasattr(data, 'action_slot') and len(copies[0].slots):
+                        data.action_slot = copies[0].slots[0]
+                    context.scene.frame_start = round(copies[0].frame_range[0])
+                    context.scene.frame_end = round(copies[0].frame_range[1])
+                    return bpy.ops.export_scene.fbx(**options)
+                finally:
+                    data.action = original
+                    if slot is not None:
+                        data.action_slot = slot
         return super().write(options, root, context)
 
     def export(self, root, context, filepath):
@@ -496,6 +535,7 @@ class UnrealAdapter(FBXAdapter):
         previous_action = data.action
         previous_slot = getattr(data, 'action_slot', None)
         previous_start, previous_end = context.scene.frame_start, context.scene.frame_end
+        previous_frame = (context.scene.frame_current, context.scene.frame_subframe)
         created = []
         issues = ()
         try:
@@ -536,6 +576,7 @@ class UnrealAdapter(FBXAdapter):
                 data.action_slot = previous_slot
             context.scene.frame_start = previous_start
             context.scene.frame_end = previous_end
+            context.scene.frame_set(previous_frame[0], subframe=previous_frame[1])
 
 
 class CuraAdapter(BlenderOutputAdapter):
