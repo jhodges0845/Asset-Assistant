@@ -70,3 +70,85 @@ def staged_timebase(scene, actions):
         scene.frame_set(previous[3], subframe=previous[4])
         for copy in reversed(copies):
             bpy.data.actions.remove(copy)
+
+
+def restore_fbx_playback_rate(filepath, fps):
+    """Keep sampling density separate from the file's declared playback rate.
+
+    Patch only the two fixed-width GlobalSettings values written by Blender.
+    Animation timestamps, compressed arrays, offsets and every other byte stay
+    untouched. Validate both locations before replacing the output atomically.
+    """
+    import os
+    from pathlib import Path
+    import struct
+    import tempfile
+
+    if not isfinite(fps) or fps <= 0:
+        raise ValueError('FBX playback rate must be positive and finite')
+    path = Path(filepath)
+    payload = bytearray(path.read_bytes())
+    magic = b'Kaydara FBX Binary  \x00\x1a\x00'
+    if payload[:23] != magic or len(payload) < 27:
+        raise ValueError('Expected Blender binary FBX output')
+    version = struct.unpack_from('<I', payload, 23)[0]
+    if version not in (7400, 7500):
+        raise ValueError('Unsupported binary FBX version')
+    header = struct.Struct('<QQQB' if version >= 7500 else '<IIIB')
+
+    def elements(start, limit):
+        while start + header.size <= limit:
+            end, count, size, name_size = header.unpack_from(payload, start)
+            if end == 0:
+                return
+            prop_start = start + header.size + name_size
+            prop_end = prop_start + size
+            if not (prop_start <= prop_end <= end <= limit and end > start):
+                raise ValueError('Invalid FBX element bounds')
+            name = bytes(payload[start + header.size:prop_start])
+            yield name, count, prop_start, prop_end, end
+            start = end
+
+    def child(parent, name):
+        found = [item for item in elements(*parent) if item[0] == name]
+        if len(found) != 1:
+            raise ValueError('Missing or ambiguous FBX timing settings')
+        return found[0]
+
+    global_settings = child((27, len(payload)), b'GlobalSettings')
+    properties = child((global_settings[3], global_settings[4]), b'Properties70')
+    locations = {}
+    for name, count, start, end, _ in elements(properties[3], properties[4]):
+        if name != b'P':
+            continue
+        fields = []
+        cursor = start
+        for _ in range(4):
+            if cursor + 5 > end or payload[cursor] != ord('S'):
+                raise ValueError('Unexpected FBX property layout')
+            size = struct.unpack_from('<I', payload, cursor + 1)[0]
+            cursor += 5
+            if cursor + size > end:
+                raise ValueError('Invalid FBX property string')
+            fields.append(bytes(payload[cursor:cursor + size]))
+            cursor += size
+        key = fields[0]
+        if key not in (b'TimeMode', b'CustomFrameRate'):
+            continue
+        kind, fmt, value = ('I', '<i', 14) if key == b'TimeMode' else ('D', '<d', fps)
+        if key in locations or count != 5 or cursor + 1 + struct.calcsize(fmt) != end or payload[cursor] != ord(kind):
+            raise ValueError('Unexpected FBX timing property')
+        locations[key] = (cursor + 1, fmt, value)
+    if len(locations) != 2:
+        raise ValueError('Missing FBX playback rate properties')
+    for offset, fmt, value in locations.values():
+        struct.pack_into(fmt, payload, offset, value)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()

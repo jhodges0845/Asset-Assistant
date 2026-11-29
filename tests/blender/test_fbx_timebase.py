@@ -72,3 +72,48 @@ def test_time_dependent_modifier_rejected_without_leaking_copies():
     finally:
         bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.actions.remove(source)
+
+
+@pytest.mark.parametrize('version', [7400, 7500])
+def test_playback_metadata_preserves_other_fbx_bytes(tmp_path, version):
+    from io_scene_fbx import encode_bin, parse_fbx
+    from humanoid_blender.fbx_timebase import restore_fbx_playback_rate
+    root = encode_bin.FBXElem(b'')
+    def child(parent, name):
+        element = encode_bin.FBXElem(name)
+        parent.elems.append(element)
+        return element
+    child(root, b'FileId').add_bytes(b'0' * 16)
+    child(root, b'CreationTime').add_string(b'2000-01-01 00:00:00:000')
+    props = child(child(root, b'GlobalSettings'), b'Properties70')
+    for name, kind, value in [(b'TimeMode', 'int', 14), (b'CustomFrameRate', 'double', 600.)]:
+        prop = child(props, b'P')
+        for field in (name, kind.encode(), b'', b''):
+            prop.add_string(field)
+        (prop.add_int32 if kind == 'int' else prop.add_float64)(value)
+    child(root, b'UnrelatedPayload').add_bytes(b'preserve all compressed data and offsets')
+    path = tmp_path / 'timing.fbx'
+    encode_bin.write(str(path), root, version)
+    before = path.read_bytes()
+    restore_fbx_playback_rate(path, 24.)
+    after = path.read_bytes()
+    assert len(before) == len(after)
+    assert sum(a != b for a, b in zip(before, after)) <= 12
+    tree, actual_version = parse_fbx.parse(str(path))
+    assert actual_version == version
+    settings = next(e for e in tree.elems if e.id == b'GlobalSettings')
+    values = {e.props[0]: e.props[-1] for e in settings.elems[0].elems}
+    assert values[b'CustomFrameRate'] == 24.
+    assert values[b'TimeMode'] == 14
+    assert next(e for e in tree.elems if e.id == b'UnrelatedPayload').props[0] == b'preserve all compressed data and offsets'
+    assert not list(tmp_path.glob('*.tmp'))
+
+
+def test_invalid_fbx_metadata_is_not_modified(tmp_path):
+    from humanoid_blender.fbx_timebase import restore_fbx_playback_rate
+    path = tmp_path / 'invalid.fbx'
+    original = b'not an FBX file'
+    path.write_bytes(original)
+    with pytest.raises(ValueError):
+        restore_fbx_playback_rate(path, 24.)
+    assert path.read_bytes() == original

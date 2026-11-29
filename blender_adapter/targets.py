@@ -431,15 +431,19 @@ class FBXAdapter(BlenderOutputAdapter):
     def write(self, options, root, context):
         import bpy
         from .animation import generated_actions
-        from .fbx_timebase import staged_timebase
+        from .fbx_timebase import staged_timebase, restore_fbx_playback_rate
         actions = tuple(generated_actions(root))
         _check_fractional_fbx_dependencies(root, context.scene, actions)
+        playback_fps = context.scene.render.fps / context.scene.render.fps_base
         with staged_timebase(context.scene, actions) as (copies, scale):
             with _stage_generated_animation_tracks(root, actions=copies) as staged:
                 if staged:
                     options = dict(options)
                     options['bake_anim_use_nla_strips'] = True
-                return bpy.ops.export_scene.fbx(**options)
+                result = bpy.ops.export_scene.fbx(**options)
+                if scale != 1 and result == {'FINISHED'}:
+                    restore_fbx_playback_rate(options['filepath'], playback_fps)
+                return result
 
 
 class UnityAdapter(FBXAdapter):
@@ -489,11 +493,12 @@ class UnrealAdapter(FBXAdapter):
             # must survive temporary staging cleanup just like the model FBX.
             options['path_mode'] = 'COPY'
             options['embed_textures'] = True
-            from .fbx_timebase import staged_timebase
+            from .fbx_timebase import staged_timebase, restore_fbx_playback_rate
             data = rig.animation_data
             original = data.action
             slot = getattr(data, 'action_slot', None)
             _check_fractional_fbx_dependencies(root, context.scene, [original])
+            playback_fps = context.scene.render.fps / context.scene.render.fps_base
             with staged_timebase(context.scene, [original]) as (copies, scale):
                 try:
                     data.action = copies[0]
@@ -501,7 +506,10 @@ class UnrealAdapter(FBXAdapter):
                         data.action_slot = copies[0].slots[0]
                     context.scene.frame_start = round(copies[0].frame_range[0])
                     context.scene.frame_end = round(copies[0].frame_range[1])
-                    return bpy.ops.export_scene.fbx(**options)
+                    result = bpy.ops.export_scene.fbx(**options)
+                    if scale != 1 and result == {'FINISHED'}:
+                        restore_fbx_playback_rate(options['filepath'], playback_fps)
+                    return result
                 finally:
                     data.action = original
                     if slot is not None:
