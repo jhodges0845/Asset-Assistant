@@ -44,11 +44,14 @@ Godot uses GLB by default. Generated Idle/Walk clips can be packaged together th
 
 Unity uses FBX and can carry generated Idle/Walk together as separate animation stacks. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
 
+For generated clips with fractional-frame endpoints, turn off **Resample Curves** in Unity's model **Animation** import settings, then Apply. The FBX preserves the original playback FPS and dense timestamp samples; Unity's default resampling can change the last pose even when the displayed duration is correct. In Unity 2020.3.31f1, the default Human Idle/Walk/Run imported at 4/1.2/0.72 seconds with exact first/last baked-skin agreement when resampling was disabled, both with default keyframe reduction and with compression off. Disabling compression alone did not preserve the Walk/Run endpoints. This verifies duration and loop closure, not artistic motion, avatar mapping or all Unity versions.
+
+
 ### Unreal Engine
 
 Unreal uses a destination-specific bundle. Exporting `Human_Unreal.fbx` produces the main skeletal model file plus sidecars such as `Human_Unreal_Idle.fbx` and `Human_Unreal_Walk.fbx`.
 
-Unreal Engine 5.8 Interchange did not reliably classify armature-only animation FBXs, so current sidecars retain the recognizable skinned mesh + armature hierarchy with exactly one active generated clip. Texture embedding is disabled for sidecars. Import the main FBX first, then import each sidecar with **Import Only Animations** against the skeleton created by the model import. This workflow has been manually verified with working Idle and Walk playback after generated clip-pose isolation.
+Unreal Engine 5.8 Interchange did not reliably classify armature-only animation FBXs, so current sidecars retain the recognizable skinned mesh + armature hierarchy with exactly one active generated clip. Sidecars embed their textures so temporary export staging can be cleaned up. Import the main FBX first, then import each sidecar with **Import Only Animations** against the skeleton created by the model import. This workflow has been manually verified with working Idle and Walk playback after generated clip-pose isolation.
 
 ### Cura
 

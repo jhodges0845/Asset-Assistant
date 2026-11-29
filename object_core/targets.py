@@ -42,7 +42,8 @@ UNITY = OutputTarget(
     preferred_formats=("FBX",),
     require_rig=True,
     require_animation=True,
-    notes=("Review rig/avatar configuration appropriate to the provider, scale, materials, collision, and LODs after import.",),
+    notes=("Review rig/avatar configuration appropriate to the provider, scale, materials, collision, and LODs after import.",
+           "For fractional-duration FBX clips in Unity, turn off Resample Curves in the model Animation import settings to preserve loop endpoints.",),
 )
 
 UNREAL = OutputTarget(
