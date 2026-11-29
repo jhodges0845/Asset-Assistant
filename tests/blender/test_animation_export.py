@@ -16,6 +16,7 @@ from blender_adapter.adapter import create_character
 from blender_adapter.animation import (
     action_curves,
     add_idle,
+    add_run,
     add_locomotion,
     activate_generated_action,
     clip_export_name,
@@ -37,6 +38,20 @@ def read_glb(path):
     size, kind = struct.unpack_from('<II', data, 12)
     assert kind == 0x4E4F534A
     return json.loads(data[20:20 + size].decode('utf8'))
+
+
+def fbx_key_durations(path):
+    from io_scene_fbx import parse_fbx
+    tree, _ = parse_fbx.parse(str(path))
+    durations = set()
+    def visit(element):
+        if element.id == b'KeyTime' and element.props and len(element.props[0]):
+            times = element.props[0]
+            durations.add(round((max(times) - min(times)) / 46186158000, 5))
+        for child in element.elems:
+            visit(child)
+    visit(tree)
+    return durations
 
 
 def animation_duration(document, animation):
@@ -195,6 +210,11 @@ class AnimationExportTests(unittest.TestCase):
 
     def test_all_generated_clips_are_named_in_unity_fbx(self):
         active = self._generate_library()
+        add_run(self.root, self.scene)
+        activate_generated_action(self.root, 'Idle')
+        timing = (self.scene.render.fps, self.scene.frame_start, self.scene.frame_end,
+                  self.scene.frame_current, self.scene.frame_subframe)
+        actions_before = set(bpy.data.actions)
         adapter = get_adapter('UNITY', asset_use='ANIMATED')
         path = Path(self.temp.name) / 'library.fbx'
 
@@ -204,11 +224,21 @@ class AnimationExportTests(unittest.TestCase):
         payload = Path(result.filepath).read_bytes()
         self.assertIn(b'Idle', payload)
         self.assertIn(b'Walk', payload)
+        self.assertIn(1.2, fbx_key_durations(path))
+        self.assertIn(0.72, fbx_key_durations(path))
         self.assertIs(self.rig.animation_data.action, active)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
+        self.assertEqual(set(bpy.data.actions), actions_before)
+        self.assertEqual((self.scene.render.fps, self.scene.frame_start, self.scene.frame_end,
+                          self.scene.frame_current, self.scene.frame_subframe), timing)
 
     def test_unreal_writes_model_and_one_fbx_per_generated_clip(self):
         active = self._generate_library()
+        add_run(self.root, self.scene)
+        activate_generated_action(self.root, 'Idle')
+        timing = (self.scene.render.fps, self.scene.frame_start, self.scene.frame_end,
+                  self.scene.frame_current, self.scene.frame_subframe)
+        actions_before = set(bpy.data.actions)
         adapter = get_adapter('UNREAL', asset_use='ANIMATED')
         path = Path(self.temp.name) / 'Human_Unreal.fbx'
         mesh_names = tuple(obj.name.encode('utf8') for obj in asset_objects(self.root) if obj.type == 'MESH')
@@ -243,10 +273,15 @@ class AnimationExportTests(unittest.TestCase):
             self.assertIn(b'AnimationCurve', payload)
             for name in mesh_names:
                 self.assertIn(name, payload)
+        self.assertIn(1.2, fbx_key_durations(walk))
+        self.assertIn(0.72, fbx_key_durations(model.with_name(model.stem + '_Run.fbx')))
         self.assertFalse(idle.with_suffix('.fbm').exists())
         self.assertFalse(walk.with_suffix('.fbm').exists())
         self.assertIs(self.rig.animation_data.action, active)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
+        self.assertEqual(set(bpy.data.actions), actions_before)
+        self.assertEqual((self.scene.render.fps, self.scene.frame_start, self.scene.frame_end,
+                          self.scene.frame_current, self.scene.frame_subframe), timing)
 
 
 if __name__ == '__main__':
