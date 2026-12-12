@@ -4,6 +4,8 @@
 
 [Walkthrough and local issues](../docs/human-walkthrough-2026-12-12.md). HW-02 through HW-08 track conditional Components Coming Soon, GPU/playback investigation, visible generation/rig progress, applicable static/skinned LOD controls, LOD-before-validation ordering, export guidance and apparent validation resets. Recorded requests, not implemented fixes; preserve canonical validation and artist ownership.
 
+[Same-day provider follow-up](../docs/provider-walkthrough-2026-12-12.md): PW-01 / #399 tracks the static LOD preview source-selection blocker alongside HW-05/HW-06; PW-02 through PW-04 track model quality and custom animation evidence/UX. No fixes or release acceptance are implied.
+
 Scope: Blender-specific host behavior. `object_core` remains the portable source of domain behavior.
 
 Read `docs/human-workflow.md` for the user workflow and code ownership map.

@@ -183,7 +183,9 @@ and walkthroughs of other exported models still need user confirmation.
 [reusable model test](godot-model-test-launcher.md). Successful import does not
 close motion quality, visual fidelity, performance, or engine LOD acceptance.
 
-### HW-11 — Complete other model walkthroughs (pending)
+### HW-11 — Complete other model walkthroughs (partial evidence; open)
+
+See [same-day provider follow-up](provider-walkthrough-2026-12-12.md) for owner-reported Quadruped/Avian results and the Box static LOD blocker #399.
 
 Repeat the same generate -> Modify -> rig/animate where applicable -> components
 readiness -> LOD -> validate -> export -> Godot sequence for Canine/Quadruped,
