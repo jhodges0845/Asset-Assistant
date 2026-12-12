@@ -1,5 +1,9 @@
 # blender_adapter context index
 
+## Human walkthrough checkpoint (2026-12-12)
+
+[Walkthrough and local issues](../docs/human-walkthrough-2026-12-12.md). HW-02 through HW-08 track conditional Components Coming Soon, GPU/playback investigation, visible generation/rig progress, applicable static/skinned LOD controls, LOD-before-validation ordering, export guidance and apparent validation resets. Recorded requests, not implemented fixes; preserve canonical validation and artist ownership.
+
 Scope: Blender-specific host behavior. `object_core` remains the portable source of domain behavior.
 
 Read `docs/human-workflow.md` for the user workflow and code ownership map.

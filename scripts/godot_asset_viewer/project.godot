@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+config/name="Asset Assistant Model Test"
+run/main_scene="res://model_test.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1100
+window/size/viewport_height=760
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.09, 0.11, 0.15, 1)

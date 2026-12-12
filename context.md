@@ -1,5 +1,9 @@
 # Asset Assistant context index
 
+## Human walkthrough checkpoint (2026-12-12)
+
+[Walkthrough and local issues](docs/human-walkthrough-2026-12-12.md). Base Human generation received positive alpha feedback; Walk/Run remain artistically unaccepted. Track GPU/playback lag, generation/rig progress, Components readiness, LOD relevance/order, export guidance and apparent validation resets. Other model walkthroughs remain pending.
+
 Purpose: fast project navigation for LLM/agent work. This file is an index, not the source of truth.
 
 Last structural rescan: 2026-09-15

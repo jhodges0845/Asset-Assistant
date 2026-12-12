@@ -1,5 +1,9 @@
 # Documentation context index
 
+## Human walkthrough checkpoint (2026-12-12)
+
+[Walkthrough and local issues](human-walkthrough-2026-12-12.md). Current user feedback, preserved Astra model/Run comparison images, and local issues HW-01 through HW-11. Human motion, performance and validation/export UX remain open; other model walkthroughs are pending. Godot import succeeded and the reusable Deck launcher is documented.
+
 Use this file to find the right source-of-truth document without loading the entire `docs/` tree.
 
 Last structural rescan: 2026-09-15
@@ -81,6 +85,10 @@ Human V2 must preserve these workflows. Base topology supplies credible neutral 
 - `publish-readiness-audit.md` — publish-readiness audit.
 
 ## Export/engine behavior
+
+- `godot-model-test-launcher.md` - reusable GLB viewer template and Project Deck button; model selection, isolated projects, import/startup logs.
+
+- `human3-godot-import.md` - December 12 export transfer into TestGame2, successful import/load probe, and manual visual testing steps.
 
 - `targets.md` — destination behavior.
 - `target-verification.md` — target verification evidence.
