@@ -1,6 +1,10 @@
 # Human review notes
 
-## User and family feedback — 2026-10-11
+## Human walkthrough checkpoint (2026-12-12)
+
+[Walkthrough and local issues](human-walkthrough-2026-12-12.md). The user considers base generation promising for alpha but finds Walk and Run unnatural, with Run reading as faster Walk. Motion artistic acceptance remains open despite numerical checks. HW-01/HW-09 preserve the external edit observations and reproduction gaps. Installed recipe and clip revisions are unknown.
+
+## User and family feedback â€” 2026-10-11
 
 Recorded after the shared-anatomy integration into main (`76780c7`). These are
 reported observations and requested refinements, not completed fixes. The exact

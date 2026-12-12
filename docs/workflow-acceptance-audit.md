@@ -1,5 +1,9 @@
 # Workflow and UI/UX acceptance audit
 
+## Human walkthrough checkpoint (2026-12-12)
+
+[Walkthrough and local issues](human-walkthrough-2026-12-12.md). Human generation received positive alpha feedback and Godot import succeeded. Motion, performance, Components readiness, LOD presentation, export discoverability and validation persistence remain open. Other model walkthroughs are pending. This records user feedback, not completed fixes or new automated acceptance.
+
 Started 2026-10-23 from main c911e37 after the Human rig/clip merge.
 This is the current acceptance ledger, not release approval. Older UI audits
 are historical: the current interface has Create, Animate, Components and Export.
