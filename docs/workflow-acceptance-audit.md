@@ -2,7 +2,11 @@
 
 ## Human walkthrough checkpoint (2026-12-12)
 
-[Walkthrough and local issues](human-walkthrough-2026-12-12.md). Human generation received positive alpha feedback and Godot import succeeded. Motion, performance, Components readiness, LOD presentation, export discoverability and validation persistence remain open. Other model walkthroughs are pending. This records user feedback, not completed fixes or new automated acceptance.
+[Walkthrough and local issues](human-walkthrough-2026-12-12.md). Human generation received positive alpha feedback and Godot import succeeded. Motion, performance, Components readiness, LOD presentation, export discoverability and validation persistence remain open. Subsequent Quadruped/Avian and partial Box results are recorded in the follow-up below. This records user feedback, not completed fixes or new automated acceptance.
+
+## Quadruped, Avian and static walkthrough follow-up (2026-12-12)
+
+[Provider walkthrough and follow-up register](provider-walkthrough-2026-12-12.md). Owner reports successful Quadruped/Avian workflows and Godot imports; Quadruped muzzle ridge and limited Human/Avian model expressiveness remain quality concerns. Avian custom Alert and Threat Display was positively reviewed; flight refinement was subtle. Static Box LOD preview fails at mesh selection ([#399](https://github.com/jhodges0845/Asset-Assistant/issues/399)); static acceptance remains open. Proposed Beta quality work does not waive current visual gates without explicit owner acceptance/deferral.
 
 Started 2026-10-23 from main c911e37 after the Human rig/clip merge.
 This is the current acceptance ledger, not release approval. Older UI audits
