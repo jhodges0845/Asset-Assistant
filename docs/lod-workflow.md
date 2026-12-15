@@ -1,5 +1,22 @@
 # LOD workflow implementation
 
+## Current asset source selection (2026-12-15, proposed fix for #399)
+
+The Static LOD Preview dialog resolves the current managed asset's base meshes
+rather than requiring the mesh itself to be the active Blender object. A single
+base mesh is named in the dialog; multipart assets require an explicit Source
+Mesh choice from the listed base mesh names. The separate All Selected Meshes
+option retains explicit viewport-selection group behavior. Unrelated source
+choices, changed dialog scope, changed group selection, reduced LOD copies and
+unsupported source geometry are rejected before staging. Source eligibility,
+strict triangle budgets, independent copies and Apply/Discard semantics remain
+unchanged. An unmanaged standalone active mesh remains supported.
+
+Regression cases and a packaged Box source-resolution check are added; CI and
+live Blender/Godot acceptance are pending. The simple Box may not meet every
+reduction budget; use a detailed static mesh for quality and switching checks.
+No release gate is waived.
+
 ## Scope decision (2026-11-12)
 
 Skinned LOD completion and acceptance move to the alpha phase by user decision.
