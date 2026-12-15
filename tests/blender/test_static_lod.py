@@ -748,3 +748,88 @@ def test_shading_boundary_preserved_and_impossible_budget_rolls_back(source, mar
         preview_static_lods(source, bpy.context.scene, ratios=(.5, .05))
     assert all(set(getattr(bpy.data, kind)) == items for kind, items in before.items())
     assert _signature(source) == signature
+
+
+
+def _select_only(obj):
+    for selected in bpy.context.selected_objects:
+        selected.select_set(False)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def _managed_lod_root(source, imported=False):
+    root = bpy.data.objects.new('LOD workflow root', None)
+    bpy.context.scene.collection.objects.link(root)
+    if imported:
+        root['asset_assistant_external_asset'] = True
+        root['asset_assistant_import_root'] = True
+        root['asset_assistant_import_group'] = 'test-static-lod-import'
+        source['asset_assistant_import_group'] = 'test-static-lod-import'
+    else:
+        root['generator'] = 'object_generator'
+        root['object_type'] = 'box'
+        source.parent = root
+    _select_only(root)
+    bpy.context.view_layer.update()
+    return root
+
+
+@pytest.mark.parametrize('imported', [False, True])
+def test_static_lod_resolves_managed_root_without_mesh_selection(source, lod_operators, imported):
+    from blender_adapter.lod_ui import _previews, _resolve_static_source
+    root = _managed_lod_root(source, imported)
+    assert _resolve_static_source(bpy.context) == source
+    signature = _signature(source)
+    assert bpy.ops.asset_assistant.lod_preview() == {'FINISHED'}
+    preview, = _previews(bpy.context.scene)
+    assert preview['lod_source'] == source
+    assert bpy.context.active_object == root
+    assert _signature(source) == signature
+    assert bpy.ops.asset_assistant.lod_finish(collection_name=preview.name, action='CANCEL') == {'FINISHED'}
+    _select_only(source)
+    assert _resolve_static_source(bpy.context) == source
+
+
+def test_static_lod_requires_explicit_choice_with_multiple_base_meshes(source, second_source, lod_operators):
+    from blender_adapter.lod_ui import _previews
+    root = _managed_lod_root(source)
+    second_source.parent = root
+    bpy.context.view_layer.update()
+    with pytest.raises(RuntimeError, match='Multiple base meshes'):
+        bpy.ops.asset_assistant.lod_preview()
+    assert not _previews(bpy.context.scene)
+    assert bpy.ops.asset_assistant.lod_preview(source_name=second_source.name) == {'FINISHED'}
+    preview, = _previews(bpy.context.scene)
+    assert preview['lod_source'] == second_source
+    assert bpy.ops.asset_assistant.lod_finish(collection_name=preview.name, action='CANCEL') == {'FINISHED'}
+
+
+def test_static_lod_rejects_foreign_source_and_stale_dialog_scope(source, second_source, lod_operators):
+    from blender_adapter.lod_ui import _previews
+    root = _managed_lod_root(source)
+    with pytest.raises(RuntimeError, match='belonging to the current asset'):
+        bpy.ops.asset_assistant.lod_preview(source_name=second_source.name)
+    _select_only(second_source)
+    with pytest.raises(RuntimeError, match='Current asset changed'):
+        bpy.ops.asset_assistant.lod_preview(source_name=source.name, scope_uid=str(root.session_uid))
+    assert not _previews(bpy.context.scene)
+
+
+def test_static_lod_revalidates_unsupported_source_at_execution(source, lod_operators):
+    from blender_adapter.lod_ui import _previews
+    root = _managed_lod_root(source)
+    source.vertex_groups.new(name='Artist skin')
+    with pytest.raises(RuntimeError, match='static meshes'):
+        bpy.ops.asset_assistant.lod_preview(source_name=source.name, scope_uid=str(root.session_uid))
+    assert not _previews(bpy.context.scene)
+
+
+def test_static_lod_does_not_use_reduced_copy_as_source(source, lod_operators):
+    preview = preview_static_lods(source, bpy.context.scene)
+    _select_only(preview.objects[0])
+    with pytest.raises(RuntimeError, match='No static source'):
+        bpy.ops.asset_assistant.lod_preview()
+    with pytest.raises(RuntimeError, match='not LOD copies'):
+        bpy.ops.asset_assistant.lod_preview(use_selection=True)
+    preview.cancel()
