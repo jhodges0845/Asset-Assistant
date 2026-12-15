@@ -125,6 +125,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert bpy.ops.humanoid.generate_blockout() == {"FINISHED"}
         box = scene.humanoid_settings.target
         assert box["object_type"] == "box"
+        # Resolve the real generated Box while its workflow root is active;
+        # a simple box may not admit every requested reduction budget.
+        from humanoid_blender.lod_ui import _resolve_static_source
+        from humanoid_blender.asset_structure import asset_meshes
+        bpy.context.view_layer.objects.active = box
+        assert _resolve_static_source(bpy.context) in asset_meshes(box)
         assert bpy.ops.humanoid.prepare_materials() == {"FINISHED"}
         assert bpy.ops.humanoid.validate_character() == {"FINISHED"}
         assert not any(row.status == "ERROR" for row in scene.humanoid_settings.validation_results)
