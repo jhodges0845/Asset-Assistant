@@ -127,8 +127,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert box["object_type"] == "box"
         # Resolve the real generated Box while its workflow root is active;
         # a simple box may not admit every requested reduction budget.
-        from blender_adapter.lod_ui import _resolve_static_source
-        from blender_adapter.asset_structure import asset_meshes
+        from humanoid_blender.lod_ui import _resolve_static_source
+        from humanoid_blender.asset_structure import asset_meshes
         bpy.context.view_layer.objects.active = box
         assert _resolve_static_source(bpy.context) in asset_meshes(box)
         assert bpy.ops.humanoid.prepare_materials() == {"FINISHED"}
