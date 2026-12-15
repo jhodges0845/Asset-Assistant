@@ -27,6 +27,65 @@ def _group_for(scene, collection):
     return None
 
 
+def _is_lod_copy(obj):
+    return (obj.get('asset_assistant_lod_level') is not None
+            or any(collection.get('asset_assistant_lod_state') in {'PREVIEW', 'APPLIED'}
+                   for collection in obj.users_collection))
+
+
+def _static_source_scope(context):
+    """Prefer the workflow's current asset over incidental viewport selection."""
+    from .asset_structure import asset_boundary
+    from .workflow import is_managed_asset
+    settings = getattr(context.scene, 'humanoid_settings', None)
+    target = getattr(settings, 'target', None)
+    if (is_managed_asset(target)
+            and context.scene.objects.get(target.name) == target):
+        return target
+    active = context.active_object
+    if active is None or _is_lod_copy(active):
+        return None
+    root, _members = asset_boundary(active, objects=context.scene.objects)
+    return root if is_managed_asset(root) else active
+
+
+def _static_source_candidates(context, scope):
+    from .asset_structure import asset_boundary, asset_meshes
+    from .workflow import is_managed_asset
+    if scope is None:
+        return ()
+    if is_managed_asset(scope):
+        # A managed asset parented under a foreign root must not accidentally
+        # include sibling assets. Imported logical groups resolve independently.
+        root, _members = asset_boundary(scope, objects=context.scene.objects)
+        if root != scope:
+            return ()
+        meshes = asset_meshes(scope, objects=context.scene.objects)
+    else:
+        meshes = (scope,) if scope.type == 'MESH' else ()
+    return tuple(obj for obj in meshes
+                 if context.view_layer.objects.get(obj.name) == obj
+                 and not _is_lod_copy(obj))
+
+
+def _resolve_static_source(context, source_name=''):
+    from .lod import _validate_source
+    scope = _static_source_scope(context)
+    candidates = _static_source_candidates(context, scope)
+    if source_name:
+        source = next((obj for obj in candidates if obj.name == source_name), None)
+        if source is None:
+            raise ValueError('Choose a source mesh belonging to the current asset or reopen the preview dialog')
+    elif len(candidates) == 1:
+        source = candidates[0]
+    elif candidates:
+        raise ValueError('Multiple base meshes: choose a Source Mesh or explicitly select meshes and use All Selected Meshes')
+    else:
+        raise ValueError('No static source mesh in the current asset; choose a static asset or select a mesh in Object Mode')
+    _validate_source(source)
+    return source
+
+
 class ASSETASSISTANT_OT_lod_preview(bpy.types.Operator):
     bl_idname = 'asset_assistant.lod_preview'
     bl_label = 'Preview Static LODs'
@@ -40,11 +99,35 @@ class ASSETASSISTANT_OT_lod_preview(bpy.types.Operator):
         min=.001, max=.999,
         description='Fraction of source triangles retained; each level must decrease')
 
+    source_name: StringProperty(name='Source Mesh', options={'SKIP_SAVE'})
+    scope_uid: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    selection_uids: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
     def invoke(self, context, event):
+        scope = _static_source_scope(context)
+        candidates = _static_source_candidates(context, scope)
+        self.scope_uid = str(scope.session_uid) if scope is not None else 'NONE'
+        self.selection_uids = ','.join(sorted(str(obj.session_uid) for obj in context.selected_objects))
+        self.source_name = candidates[0].name if len(candidates) == 1 else ''
         return context.window_manager.invoke_props_dialog(self)
 
     def draw(self, context):
         self.layout.prop(self, 'use_selection')
+        if self.use_selection:
+            self.layout.label(text='All currently selected objects must be static meshes.')
+        else:
+            scope = _static_source_scope(context)
+            candidates = _static_source_candidates(context, scope)
+            if scope is not None:
+                self.layout.label(text='Asset: ' + scope.name)
+            if len(candidates) == 1:
+                self.layout.label(text='Source: ' + candidates[0].name)
+            elif candidates:
+                self.layout.prop_search(self, 'source_name', context.scene, 'objects')
+                for obj in candidates:
+                    self.layout.label(text='Base mesh: ' + obj.name)
+            else:
+                self.layout.label(text='No source mesh. Select a static asset or mesh.', icon='ERROR')
         self.layout.prop(self, 'level_count')
         for index in range(self.level_count):
             self.layout.prop(self, 'ratios', index=index, text='LOD %d ratio' % (index + 1))
@@ -52,12 +135,26 @@ class ASSETASSISTANT_OT_lod_preview(bpy.types.Operator):
         self.layout.label(text='Each level must have a smaller budget.')
 
     def execute(self, context):
-        source = context.active_object
-        sources = tuple(context.selected_objects) if self.use_selection else (source,)
-        if any(c.get('lod_source') in sources for c in _previews(context.scene)):
-            self.report({'ERROR'}, 'Apply or cancel the existing preview for this source first')
-            return {'CANCELLED'}
         try:
+            if context.mode != 'OBJECT':
+                raise ValueError('Return to Object Mode before building LODs')
+            if self.use_selection:
+                sources = tuple(context.selected_objects)
+                selected_uids = ','.join(sorted(str(obj.session_uid) for obj in sources))
+                if self.scope_uid and self.selection_uids != selected_uids:
+                    raise ValueError('Selection changed; reopen the preview dialog')
+                if any(_is_lod_copy(obj) for obj in sources):
+                    raise ValueError('Choose original source meshes, not LOD copies')
+            else:
+                scope = _static_source_scope(context)
+                scope_uid = str(scope.session_uid) if scope is not None else 'NONE'
+                if self.scope_uid and self.scope_uid != scope_uid:
+                    raise ValueError('Current asset changed; reopen the preview dialog')
+                source = _resolve_static_source(context, self.source_name)
+                sources = (source,)
+            if any(c.get('lod_source') in sources
+                   for c in _previews(context.scene) + _skin_previews(context.scene)):
+                raise ValueError('Apply or cancel the existing preview for this source first')
             ratios = tuple(self.ratios[:self.level_count])
             if self.use_selection:
                 from .lod_sets import preview_static_lod_set
@@ -220,9 +317,10 @@ def draw(next_renderer, panel, context, *args):
     box = panel.layout.box()
     box.label(text='Static LODs', icon='MESH_DATA')
     box.label(text='Choose 1-4 decreasing triangle budgets.')
-    box.label(text='Active mesh or all selected static meshes.')
+    box.label(text='Current asset mesh or all selected static meshes.')
     row = box.row()
-    row.enabled = context.active_object is not None and context.mode == 'OBJECT'
+    row.enabled = context.mode == 'OBJECT' and (
+        _static_source_scope(context) is not None or bool(context.selected_objects))
     row.operator('asset_assistant.lod_preview')
     for collection in _previews(context.scene):
         item = box.box()
