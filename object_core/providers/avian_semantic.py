@@ -99,6 +99,11 @@ def _region_indices(mesh, dimensions, region):
     return next(r.vertex_indices for r in anatomy.regions if r.name == region)
 
 
+def _chest_indices(mesh, dimensions, vertices):
+    return [i for i in _region_indices(mesh, dimensions, 'body')
+            if _selected('chest', vertices[i], dimensions)]
+
+
 def apply_avian_semantic_operations(mesh, dimensions, operations):
     """Apply semantic operations without changing topology or the procedural base."""
     if not isinstance(mesh, ObjectMesh) or len(mesh.parts) != 1:
@@ -113,8 +118,7 @@ def apply_avian_semantic_operations(mesh, dimensions, operations):
         arguments = operation.argument_values()
         if (operation.operation == 'shape' and operation.target == 'chest'
                 and arguments.get('profile') == 'powerful'):
-            indices = [i for i in _region_indices(mesh, dimensions, 'body')
-                       if _selected('chest', vertices[i], dimensions)]
+            indices = _chest_indices(mesh, dimensions, vertices)
         elif (operation.operation == 'shape' and operation.target in ('wing.left', 'wing.right')
               and arguments.get('profile') == 'soaring'):
             indices = _region_indices(mesh, dimensions, operation.target)
