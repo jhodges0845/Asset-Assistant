@@ -80,3 +80,21 @@ class ModelJsonContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProviderVocabularyTests(unittest.TestCase):
+    def test_nonhuman_examples_match_provider_capabilities(self):
+        from dataclasses import replace
+        from object_core.objects import get_provider
+        for key, target, profile in [('avian', 'wing.left', 'soaring'),
+                                     ('quadruped', 'muzzle', 'long'), ('box', None, None)]:
+            provider = get_provider(key)
+            snapshot = replace(ModelJsonContractTests()._snapshot(), provider_key=key,
+                               provider_label=provider.label, has_rig=False, owns_rig=False,
+                               parameters=tuple((f.key, f.default) for f in provider.parameters))
+            document = enhance_inspection_document(inspection_document(snapshot))
+            if key == 'box':
+                self.assertEqual(document['return_schema_example']['parameter_changes'], {'rock_shape': .9})
+            else:
+                row = next(t for t in document['semantic_vocabulary']['targets'] if t['key'] == target)
+                self.assertIn(profile, row['operation_contracts']['shape']['arguments']['profile']['values'])

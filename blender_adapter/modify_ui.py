@@ -46,7 +46,8 @@ def _sync_settings_from_asset(context, root):
         if field.key not in root and field.key not in getattr(provider, "legacy_defaults", {}):
             raise ValueError("Missing saved generation parameter: " + field.label)
         setattr(settings, _field_name(ui, provider, field), root.get(field.key, field.default))
-    settings.target = root
+    if settings.target != root:
+        settings.target = root
     return provider
 
 

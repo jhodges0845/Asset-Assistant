@@ -135,7 +135,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert bpy.ops.humanoid.validate_character() == {"FINISHED"}
         assert not any(row.status == "ERROR" for row in scene.humanoid_settings.validation_results)
 
-        for target_key, extension in (("GODOT", ".glb"), ("UNITY", ".fbx"),
+        paths = []
+        for target_key, extension in (("GODOT", ".glb"), ("GODOT", ".gltf"), ("UNITY", ".fbx"),
                                       ("UNREAL", ".fbx"), ("CURA", ".stl")):
             scene.humanoid_settings.output_target = target_key
             # Changing the export target intentionally invalidates the cached
@@ -145,8 +146,26 @@ with tempfile.TemporaryDirectory() as directory:
             assert not any(row.status == "ERROR" for row in scene.humanoid_settings.validation_results)
             assert bpy.ops.humanoid.export_asset.poll(), target_key
             export_path = Path(directory) / (target_key + extension)
+            if extension == ".gltf":
+                export_path = Path(directory) / "separate" / export_path.name
+                export_path.parent.mkdir()
             assert bpy.ops.humanoid.export_asset(filepath=str(export_path)) == {"FINISHED"}
             assert export_path.stat().st_size > 0
+            paths.append(export_path)
+
+        from humanoid_blender.asset_file_import_ui import _import_external
+        for path in paths:
+            before = set(bpy.data.objects)
+            if path.suffix == ".stl":
+                assert bpy.ops.wm.stl_import(filepath=str(path)) == {"FINISHED"}
+            else:
+                _import_external(str(path), path.suffix, bpy.context)
+            meshes = [obj for obj in set(bpy.data.objects) - before if obj.type == "MESH"]
+            assert len(meshes) == 1, path.name
+            geometry = meshes[0].data
+            geometry.calc_loop_triangles()
+            assert len(geometry.loop_triangles) == 12, path.name
+            assert all(math.isfinite(v) for vertex in geometry.vertices for v in vertex.co), path.name
 
         print("PACKAGED_ADDON_OK: Asset Assistant isolated ZIP loaded, generated, rigged, animated, validated, and exported successfully")
     finally:

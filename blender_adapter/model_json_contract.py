@@ -5,7 +5,7 @@ import copy
 
 from .core import REQUEST_SCHEMA, get_provider
 
-_REPOSITORY = "https://github.com/jhodges0845/blender-object-generator"
+_REPOSITORY = "https://github.com/jhodges0845/Asset-Assistant"
 _DOC_PATH = "docs/model-json-roundtrip.md"
 
 _HUMAN_SHAPE_PROFILES = {
@@ -21,6 +21,15 @@ _HUMAN_SHAPE_PROFILES = {
     "arm.right": ("lean",),
     "leg.left": ("athletic",),
     "leg.right": ("athletic",),
+}
+
+
+_SHAPE_PROFILES = {
+    "human": _HUMAN_SHAPE_PROFILES,
+    "quadruped": {"chest": ("broad",), "waist": ("tucked",), "head": ("broad",),
+                  "muzzle": ("long",), "tail": ("long",)},
+    "avian": {"beak": ("hooked",), "chest": ("powerful",), "tail": ("fan",),
+              "wing.left": ("broad", "soaring"), "wing.right": ("broad", "soaring")},
 }
 
 
@@ -61,7 +70,7 @@ def _number_argument(minimum=None, maximum=None, default=None, description=""):
 
 def _operation_contract(provider, target_key, operation):
     """Describe only argument forms the current provider implementation accepts."""
-    if getattr(provider, "key", "") != "human":
+    if getattr(provider, "key", "") not in _SHAPE_PROFILES:
         return {"operation": operation, "arguments": {}, "note": "Provider has not published a detailed argument schema yet."}
 
     scale_arguments = {
@@ -80,7 +89,7 @@ def _operation_contract(provider, target_key, operation):
             "guidance": "Use small changes near 1.0 for artistic refinement; omitted axes inherit factor.",
         }
     if operation == "shape":
-        profiles = list(_HUMAN_SHAPE_PROFILES.get(target_key, ()))
+        profiles = list(_SHAPE_PROFILES[provider.key].get(target_key, ()))
         arguments = dict(scale_arguments)
         if profiles:
             arguments["profile"] = {
@@ -280,7 +289,7 @@ def enhance_inspection_document(document, addon_version=(0, 9, 0)):
         "schema": request_template.get("schema", REQUEST_SCHEMA),
         "asset_id": asset.get("asset_id"),
         "provider_key": provider_key,
-        "parameter_changes": {},
+        "parameter_changes": {"rock_shape": 0.9} if provider_key == "box" else {},
         "animation_export_names": {},
         "semantic_operations": [example_semantic] if example_semantic is not None else [],
         "component_operations": [],
