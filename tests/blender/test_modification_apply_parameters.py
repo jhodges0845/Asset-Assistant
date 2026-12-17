@@ -46,6 +46,28 @@ class BlenderModificationParameterApplyTests(unittest.TestCase):
             add_idle(root, bpy.context.scene)
         return root, provider, values
 
+    def test_legacy_box_rock_and_lod_preserve_source(self):
+        from blender_adapter.lod import preview_static_lods
+        root, _, _ = self._asset("box")
+        del root["rock_shape"]
+        snapshot = inspect_generated_asset(root)
+        self.assertTrue(snapshot.owns_geometry)
+        plan = plan_modification(snapshot, ModificationRequest(parameter_changes=(("rock_shape", .9),)))
+        self.assertTrue(plan.safe_to_apply)
+        self.assertEqual(len(root.children[0].data.vertices), 8)
+        apply_parameter_modification(root, plan)
+        self.assertTrue(inspect_generated_asset(root).owns_geometry)
+        source = next(o for o in root.children if o.type == "MESH")
+        original = tuple(tuple(v.co) for v in source.data.vertices)
+        self.assertEqual(len(original), 386)
+        preview = preview_static_lods(source, bpy.context.scene)
+        counts = [len(o.data.polygons) for o in preview.objects]
+        self.assertTrue(768 > counts[0] > counts[1] > 0)
+        preview.cancel()
+        self.assertEqual(original, tuple(tuple(v.co) for v in source.data.vertices))
+        source.data.vertices[0].co.x += .02
+        self.assertFalse(inspect_generated_asset(root).owns_geometry)
+
     def _avian(self, *, rig=False, materials=False, animation=False):
         return self._asset("avian", rig=rig, materials=materials, animation=animation)
 
