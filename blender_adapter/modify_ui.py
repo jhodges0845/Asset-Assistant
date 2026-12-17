@@ -43,9 +43,9 @@ def _sync_settings_from_asset(context, root):
     settings = context.scene.humanoid_settings
     provider = provider_for(root)
     for field in provider.parameters:
-        if field.key not in root:
+        if field.key not in root and field.key not in getattr(provider, "legacy_defaults", {}):
             raise ValueError("Missing saved generation parameter: " + field.label)
-        setattr(settings, _field_name(ui, provider, field), root[field.key])
+        setattr(settings, _field_name(ui, provider, field), root.get(field.key, field.default))
     settings.target = root
     return provider
 
@@ -58,7 +58,7 @@ def _parameter_request(context, root):
     changes = []
     for field in provider.parameters:
         value = getattr(settings, _field_name(ui, provider, field))
-        if field.key not in root or value != root[field.key]:
+        if value != root.get(field.key, getattr(provider, "legacy_defaults", {}).get(field.key)):
             changes.append((field.key, value))
     return ModificationRequest(parameter_changes=tuple(changes))
 

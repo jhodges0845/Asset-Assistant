@@ -33,10 +33,10 @@ def _identity_matrix(matrix):
 def _saved_parameters(root, provider, warnings):
     values = []
     for field in provider.parameters:
-        if field.key not in root:
+        if field.key not in root and field.key not in getattr(provider, "legacy_defaults", {}):
             warnings.append("Missing saved generation parameter: " + field.label)
             continue
-        values.append((field.key, root[field.key]))
+        values.append((field.key, root.get(field.key, field.default)))
     return tuple(values)
 
 
