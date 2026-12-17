@@ -33,7 +33,7 @@ def apply_quadruped_semantic_operations(mesh, anatomy, operations):
             if operation.target == 'muzzle' and profile == 'long':
                 points = {p.name: p.position for p in anatomy.landmarks}
                 extension = (points['muzzle.tip'][1] - points['head.center'][1]) * 0.30 * amount
-                vertices = _transform(vertices, indices, {'offset_y': extension})
+                vertices = _blend_region_transform(vertices, part.faces, indices, {'offset_y': extension})
                 continue
             changes = PROFILES.get((operation.target, profile))
             if operation.target.startswith('leg.') and profile == 'sturdy':

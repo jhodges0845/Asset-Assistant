@@ -27,7 +27,7 @@ def body_crouch(height, strength, running, phase):
 
 def contact_schedule(duration, strength, height, running=False):
     return {side: ContactCycle(duration, height*(.30 if running else .22)*strength,
-                              .42 if running else .65,
+                              .36 if running else .65,
                               height*(.05 if running else .025)*min(strength,1.), phase)
             for side,phase in (('left',0.),('right',.5))}
 

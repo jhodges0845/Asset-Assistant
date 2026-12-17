@@ -6,7 +6,7 @@ from object_core.modification import SemanticOperation
 
 
 class SemanticBoundaryTests(unittest.TestCase):
-    def prove(self, key, target):
+    def prove(self, key, target, profile='broad'):
         provider = get_provider(key)
         values = {f.key: f.default for f in provider.parameters}
         mesh = provider.mesh(values)
@@ -30,7 +30,7 @@ class SemanticBoundaryTests(unittest.TestCase):
         self.assertTrue(boundary)
         for amount in (0., .6, 1.5):
             with self.subTest(provider=key, amount=amount):
-                operation = SemanticOperation('shape',target,(('profile','broad'),('amount',amount)))
+                operation = SemanticOperation('shape',target,(('profile',profile),('amount',amount)))
                 result = provider.semantic_mesh(mesh,values,(operation,)).parts[0]
                 self.assertEqual(part.faces,result.faces)
                 self.assertEqual(part.uvs,result.uvs)
@@ -43,8 +43,8 @@ class SemanticBoundaryTests(unittest.TestCase):
                         changed.add(i)
                 if amount:
                     self.assertTrue(changed)
-                    self.assertGreater(sum(abs(result.vertices[i][0]) for i in selected),
-                                       sum(abs(part.vertices[i][0]) for i in selected))
+                    self.assertGreater(sum((result.vertices[i][1] if profile == 'long' else abs(result.vertices[i][0])) for i in selected),
+                                       sum((part.vertices[i][1] if profile == 'long' else abs(part.vertices[i][0])) for i in selected))
                 else:
                     for before,after in zip(part.vertices,result.vertices):
                         for a,b in zip(before,after):
@@ -93,3 +93,6 @@ class SemanticBoundaryTests(unittest.TestCase):
         self.assertGreater(totals[0], 0.)
         self.assertGreater(totals[1], totals[0])
         self.assertGreater(totals[2], totals[1])
+
+    def test_long_muzzle_keeps_attachment_ring_fixed(self):
+        self.prove('quadruped', 'muzzle', 'long')

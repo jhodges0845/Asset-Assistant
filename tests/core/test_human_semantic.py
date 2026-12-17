@@ -20,6 +20,19 @@ class HumanSemanticTests(unittest.TestCase):
     def _operation(self, operation, target, **arguments):
         return SemanticOperation(operation, target, tuple(arguments.items()))
 
+    def test_oval_head_is_neutral_at_zero_and_progressive(self):
+        from math import dist
+        base = self.mesh.parts[0]
+        totals = []
+        for amount in (0., .5, 1.):
+            op = SemanticOperation("shape", "head", (("profile", "oval"), ("amount", amount)))
+            part = self.provider.semantic_mesh(self.mesh, self.values, (op,)).parts[0]
+            self.assertEqual(base.faces, part.faces)
+            totals.append(sum(map(dist, base.vertices, part.vertices)))
+        self.assertEqual(totals[0], 0)
+        self.assertGreater(totals[1], 0)
+        self.assertGreater(totals[2], totals[1])
+
     def test_human_region_shape_and_scale_are_executable(self):
         capabilities = set(self.provider.semantic_apply_capabilities)
         self.assertIn(("face", "shape"), capabilities)
