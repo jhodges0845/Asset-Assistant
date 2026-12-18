@@ -126,7 +126,10 @@ def _profile(vertices, indices, target, arguments, proportions, bounds, faces):
         changed = _blend_region_transform(vertices, faces, indices, {"x": 1.0 + amount * 0.18, "y": 1.0, "z": 1.0})
         return _limit_shoulder_displacement(vertices, faces, changed)
     if target == "head" and profile == "oval":
-        return _transform(vertices, indices, {"x": 0.96, "y": 0.96, "z": 1.0 + amount * 0.08})
+        if amount == 0:
+            return vertices
+        return _blend_region_transform(vertices, faces, indices, {
+            "x": 1.0 - amount * .04, "y": 1.0 - amount * .04, "z": 1.0 + amount * .08})
     if target == "face" and profile == "narrow":
         return _transform(vertices, indices, {"x": 1.0 - amount * 0.12, "y": 1.0, "z": 1.0})
     if target == "face" and profile == "defined":
@@ -197,7 +200,7 @@ def apply_human_semantic_operations(mesh, proportions, operations, *, skeleton=N
             raise ValueError("Semantic target did not resolve to generated vertices")
         arguments = operation.argument_values()
         transform_keys = {"factor", "x", "y", "z", "scale_x", "scale_y", "scale_z", "offset_x", "offset_y", "offset_z"}
-        if operation.target != "glutes" or transform_keys.intersection(arguments):
+        if transform_keys.intersection(arguments):
             vertices = _transform(vertices, indices, arguments)
         if operation.operation == "shape":
             vertices = _profile(vertices, indices, operation.target, arguments, proportions, bounds, part.faces)

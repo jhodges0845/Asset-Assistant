@@ -64,6 +64,15 @@ def _profile(vertices, indices, target, arguments, dimensions):
     if target in ("wing.left", "wing.right") and profile == "broad":
         return _transform(result, indices, {"x": 1.0 + amount * 0.12, "y": 1.0 + amount * 0.30, "z": 1.0 + amount * 0.08})
 
+    if target in ("wing.left", "wing.right") and profile == "soaring":
+        # Widen chord progressively while keeping the shoulder fixed.
+        inner, outer = min(abs(vertices[i][0]) for i in indices), max(abs(vertices[i][0]) for i in indices)
+        for i in indices:
+            x, y, z = vertices[i]
+            t = (abs(x) - inner) / max(outer - inner, 1e-9)
+            result[i] = (x, y * (1 + .4 * amount * t) - dimensions["body_length_cm"] * .08 * amount * t*t, z)
+        return result
+
     if target == "tail" and profile == "fan":
         ys = [vertices[index][1] for index in indices]
         front, rear = max(ys), min(ys)
@@ -77,8 +86,8 @@ def _profile(vertices, indices, target, arguments, dimensions):
     raise ValueError("Unsupported Avian semantic profile " + str(profile) + " for " + target)
 
 
-def _chest_indices(mesh, dimensions, vertices):
-    """Keep the powerful chest profile within constructor-authored body topology."""
+def _region_indices(mesh, dimensions, region):
+    """Restrict regional profiles to constructor-authored topology."""
     from .avian_anatomy import AvianRecipe
     from .avian_geometry import _build_avian_mesh
 
@@ -87,8 +96,12 @@ def _chest_indices(mesh, dimensions, vertices):
     if (part.name != base.parts[0].name or part.faces != base.parts[0].faces
             or len(part.vertices) != len(base.parts[0].vertices)):
         raise ValueError('Avian chest shaping requires authored topology; explicitly regenerate this asset')
-    body = next(region.vertex_indices for region in anatomy.regions if region.name == 'body')
-    return [index for index in body if _selected('chest', vertices[index], dimensions)]
+    return next(r.vertex_indices for r in anatomy.regions if r.name == region)
+
+
+def _chest_indices(mesh, dimensions, vertices):
+    return [i for i in _region_indices(mesh, dimensions, 'body')
+            if _selected('chest', vertices[i], dimensions)]
 
 
 def apply_avian_semantic_operations(mesh, dimensions, operations):
@@ -106,7 +119,18 @@ def apply_avian_semantic_operations(mesh, dimensions, operations):
         if (operation.operation == 'shape' and operation.target == 'chest'
                 and arguments.get('profile') == 'powerful'):
             indices = _chest_indices(mesh, dimensions, vertices)
-        vertices = _transform(vertices, indices, arguments)
+        elif (operation.operation == 'shape' and operation.target in ('wing.left', 'wing.right')
+              and arguments.get('profile') == 'soaring'):
+            indices = _region_indices(mesh, dimensions, operation.target)
+        # Profile-only operations must not round-trip vertices through a neutral
+        # affine transform: cancellation can perturb otherwise fixed attachment
+        # vertices by a few ulps, depending on Python's summation implementation.
+        transform_keys = {"factor", "x", "y", "z", "scale_x", "scale_y", "scale_z",
+                          "offset_x", "offset_y", "offset_z"}
+        if not indices:
+            raise ValueError("Semantic target did not resolve to generated vertices")
+        if transform_keys.intersection(arguments):
+            vertices = _transform(vertices, indices, arguments)
         if operation.operation == "shape":
             vertices = _profile(vertices, indices, operation.target, arguments, dimensions)
 

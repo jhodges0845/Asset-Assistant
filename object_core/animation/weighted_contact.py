@@ -100,8 +100,16 @@ class LimbSurface:
         transforms = self.transforms(angles)
         y = sum(c*wy - s*wz + ty*w for (w, wy, wz), (c, s, ty, tz)
                 in zip(self.centroid, transforms))
-        lowest = min(sum(transforms[i][1]*wy + transforms[i][0]*wz + transforms[i][3]*w
-                         for i, w, wy, wz in row) for row in self.rows)
+        # Avoid a generator and sum call per vertex for every Jacobian sample.
+        # Keep influence order and evaluate the complete contact envelope.
+        lowest = float('inf')
+        for row in self.rows:
+            height = 0.
+            for i, w, wy, wz in row:
+                c, s, _, tz = transforms[i]
+                height += s*wy + c*wz + tz*w
+            if height < lowest:
+                lowest = height
         return y, lowest
 
     def solve(self, target_y, target_z, seed):

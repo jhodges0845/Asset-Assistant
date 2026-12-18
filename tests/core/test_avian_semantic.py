@@ -11,6 +11,17 @@ class AvianSemanticGeometryTests(unittest.TestCase):
         self.provider = get_provider("avian")
         self.values = {field.key: field.default for field in self.provider.parameters}
 
+    def test_soaring_only_moves_authored_wing(self):
+        mesh = self.provider.mesh(self.values)
+        anatomy = self.provider.anatomy(self.values)
+        wing = set(next(r.vertex_indices for r in anatomy.regions if r.name == 'wing.left'))
+        op = SemanticOperation('shape', 'wing.left', (('profile', 'soaring'), ('amount', 1.)))
+        result = self.provider.semantic_mesh(mesh, self.values, (op,))
+        moved = {i for i, (a, b) in enumerate(zip(mesh.parts[0].vertices, result.parts[0].vertices))
+                 if a != b}
+        self.assertTrue(moved)
+        self.assertLess(moved, wing)
+
     def test_hooked_beak_preserves_topology_and_changes_forward_geometry(self):
         base = self.provider.mesh(self.values)
         operation = SemanticOperation(

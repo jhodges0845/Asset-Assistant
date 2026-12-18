@@ -19,4 +19,4 @@ class HumanContactBlenderTests(unittest.TestCase):
             if clip=='walk':
                 self.assertLess(report['maximum_lowest_foot_z_cm'],.03)
             else:
-                self.assertGreater(report['maximum_lowest_foot_z_cm'],.1)
+                self.assertGreater(report['maximum_lowest_foot_z_cm'],.8)
