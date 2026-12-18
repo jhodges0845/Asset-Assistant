@@ -122,7 +122,15 @@ def apply_avian_semantic_operations(mesh, dimensions, operations):
         elif (operation.operation == 'shape' and operation.target in ('wing.left', 'wing.right')
               and arguments.get('profile') == 'soaring'):
             indices = _region_indices(mesh, dimensions, operation.target)
-        vertices = _transform(vertices, indices, arguments)
+        # Profile-only operations must not round-trip vertices through a neutral
+        # affine transform: cancellation can perturb otherwise fixed attachment
+        # vertices by a few ulps, depending on Python's summation implementation.
+        transform_keys = {"factor", "x", "y", "z", "scale_x", "scale_y", "scale_z",
+                          "offset_x", "offset_y", "offset_z"}
+        if not indices:
+            raise ValueError("Semantic target did not resolve to generated vertices")
+        if transform_keys.intersection(arguments):
+            vertices = _transform(vertices, indices, arguments)
         if operation.operation == "shape":
             vertices = _profile(vertices, indices, operation.target, arguments, dimensions)
 
