@@ -2,6 +2,7 @@
 """Blender generation, preparation, validation and file export workflow."""
 
 import textwrap
+from contextlib import contextmanager
 from math import ceil
 import bpy
 from bpy_extras.io_utils import ExportHelper
@@ -13,6 +14,19 @@ from .workflow import add_basic_rig, find_character, is_generated, provider_for
 from .animation import add_idle, add_locomotion, activate_generated_action, generated_action
 from .targets import get_adapter, is_ready
 from .materials import prepare_materials
+
+
+@contextmanager
+def _busy_cursor(context):
+    window = getattr(context, "window", None)
+    if bpy.app.background or window is None:
+        yield
+        return
+    window.cursor_modal_set("WAIT")
+    try:
+        yield
+    finally:
+        window.cursor_modal_restore()
 
 
 def _clear_report(settings, context):
@@ -126,7 +140,8 @@ class HUMANOID_OT_generate(bpy.types.Operator):
         try:
             provider = get_provider(settings.object_type)
             values = {field.key: getattr(settings, _field_name(provider, field)) for field in provider.parameters}
-            root = create_character(provider.mesh(values), name=provider.label, scene=context.scene)
+            with _busy_cursor(context):
+                root = create_character(provider.mesh(values), name=provider.label, scene=context.scene)
         except (ValueError, TypeError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -139,7 +154,7 @@ class HUMANOID_OT_generate(bpy.types.Operator):
         _select(context, root)
         for obj in root.children:
             obj.select_set(True)
-        self.report({"INFO"}, "Model created. " + ('Open Animate > Rig & Pose to add its skeleton.' if provider.supports_rig else 'Open Validation to check this static asset.'))
+        self.report({"INFO"}, "Model created. " + ('Open Animate > Rig & Pose to add its skeleton.' if provider.supports_rig else 'Open Export and run validation for this static asset.'))
         return {"FINISHED"}
 
 
@@ -156,7 +171,8 @@ class HUMANOID_OT_rig(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            rig = add_basic_rig(_character(context), context)
+            with _busy_cursor(context):
+                rig = add_basic_rig(_character(context), context)
         except (ValueError, TypeError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

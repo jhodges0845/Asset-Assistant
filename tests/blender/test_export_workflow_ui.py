@@ -39,3 +39,16 @@ def test_primary_actions_precede_validation_details(ready):
 def test_animation_summary_explains_curve_effect(changes,expected):
     from blender_adapter.animation_tuning_ui import _summary
     assert expected in _summary({'clip_id':'Idle','changes':changes})
+
+
+def test_stale_pass_does_not_hide_live_failure():
+    events = []
+    settings = SimpleNamespace(target=object(), output_target='GODOT',
+                               validation_results=[SimpleNamespace(status='PASS')], last_export='')
+    context = SimpleNamespace(scene=SimpleNamespace(humanoid_settings=settings), region=SimpleNamespace(width=320))
+    ui = SimpleNamespace(_export_issues=lambda c: [SimpleNamespace(status='ERROR')],
+                         is_ready=lambda rows: rows[0].status == 'PASS',
+                         _draw_validation_results=lambda *args: None)
+    workflow_ui._draw_export(SimpleNamespace(layout=Layout(events)), context, ui, object())
+    assert ('humanoid.export_asset', False) in events
+    assert ('label', 'Asset readiness changed. Run Validation again.') in events

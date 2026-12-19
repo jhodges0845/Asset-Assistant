@@ -313,7 +313,24 @@ class ASSETASSISTANT_OT_lod_export(bpy.types.Operator):
 
 
 def draw(next_renderer, panel, context, *args):
+    scope = _static_source_scope(context)
+    meshes = _static_source_candidates(context, scope)
+    active = context.active_object
+    has_skin = any(obj.find_armature() is not None for obj in meshes)
+    active_skin = active is not None and active.type == 'MESH' and active.find_armature() is not None
+    # Keep recovery and exports reachable even after a selection change.
+    if (any(obj.find_armature() is None for obj in meshes)
+            or any(obj.type == 'MESH' and obj.find_armature() is None
+                   for obj in context.selected_objects if not _is_lod_copy(obj))
+            or any(c.get('lod_set_state') or (c.get('asset_assistant_lod_state')
+                   and not c.get('lod_skin_preview')) for c in context.scene.collection.children_recursive)):
+        _draw_static(panel, context)
+    if has_skin or active_skin or _skin_previews(context.scene):
+        _draw_skin(panel, context, active_skin)
     next_renderer(panel, context, *args)
+
+
+def _draw_static(panel, context):
     box = panel.layout.box()
     box.label(text='Static LODs', icon='MESH_DATA')
     box.label(text='Choose 1-4 decreasing triangle budgets.')
@@ -360,10 +377,13 @@ def draw(next_renderer, panel, context, *args):
         item.label(text=collection.name)
         op = item.operator('asset_assistant.lod_export_bundle')
         op.collection_name = collection.name
+
+
+def _draw_skin(panel, context, active_skin):
     skin = panel.layout.box()
     skin.label(text='Skinned LOD (Experimental)', icon='ARMATURE_DATA')
     row = skin.row()
-    row.enabled = context.active_object is not None and context.mode == 'OBJECT'
+    row.enabled = active_skin and context.mode == 'OBJECT'
     row.operator('asset_assistant.skin_lod_preview')
     skin.label(text='Select the skinned mesh, not the rig.')
     for collection in _skin_previews(context.scene):

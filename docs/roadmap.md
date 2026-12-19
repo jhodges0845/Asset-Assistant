@@ -2,6 +2,15 @@
 
 This is the working source of truth for current development priorities. Before continuing development, verify live GitHub main, open PRs, and CI state rather than assuming the state recorded here is still current.
 
+## 2026-12-16 pre-alpha review build
+
+See [engineering evidence](alpha-evidence.md) and the [single owner walkthrough](alpha-acceptance.md). This checkpoint supersedes older issue inventories. No release or merge approved.
+
+- [x] Exercise #399 current-asset selection, owned Box-to-rock changes and three-level Godot import. Keep live preview, apply, discard and rendered switching open.
+- [x] Extend #236 profiles and #225 separate glTF round-trip coverage. Keep #208 imported hierarchy and #231 animation authoring acceptance open.
+- [ ] Complete #220 visual and functional acceptance on the combined build, including previous HW and PW observations, native editors and artist edits. Keep skinned LOD experimental.
+- [ ] Verify CI on the approved integration commit before publication.
+
 ## Repository housekeeping checkpoint — 2026-11-03
 
 The current `main` documentation supersedes earlier LOD diagnostic snapshots. Do not restore older LOD acceptance statements from superseded documentation PRs. Issues #208, #220, #225, #228, #231 and #236 remain open pending their individual code and manual acceptance criteria. Retain `main`, `visual-testing`, and branches with unreviewed unique changes; squash-merged branches require patch-equivalence review before deletion. Installed Blender UX, artist-owned edit continuity, static Box-to-rock, STL/Cura, provider visual quality, engine interchange and LOD switching remain subject to the production readiness checklist. No alpha release is authorized by this housekeeping checkpoint.

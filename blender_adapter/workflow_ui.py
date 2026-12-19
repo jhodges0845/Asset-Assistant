@@ -48,7 +48,10 @@ def _draw_component_actions(box, target, hair_component_ui, clothing_component_u
         row = generated.row(); row.enabled = target is not None; row.scale_y = 1.1
         row.operator("asset_assistant.generate_hair_shell", text="Hair", icon="OUTLINER_OB_MESH")
     if clothing_component_ui is not None:
-        row = generated.row(); row.enabled = target is not None and clothing_component_ui._supports_shirt(target); row.scale_y = 1.1
+        ready = target is not None and clothing_component_ui._supports_shirt(target)
+        if target is not None and not ready:
+            generated.label(text="Shirt requires a rigged Human.", icon="INFO")
+        row = generated.row(); row.enabled = ready; row.scale_y = 1.1
         row.operator("asset_assistant.generate_basic_shirt", text="Shirt", icon="MOD_CLOTH")
     row = generated.row(); row.enabled = target is not None; row.scale_y = 1.1
     row.operator("asset_assistant.generate_ring_component", text="Ring / Bracelet", icon="MESH_TORUS")
@@ -173,6 +176,8 @@ def _draw_create(panel, context, ui, modify_ui, working_asset_ui):
 
 def _draw_animate(panel, context, ui, animation_names_ui, animation_adoption_ui):
     _section_header(panel.layout, "ANIMATION", "Create, preview and manage clips", "ACTION")
+    if getattr(getattr(context, "screen", None), "is_animation_playing", False):
+        panel.layout.operator("screen.animation_play", text="Pause Playback", icon="PAUSE")
     ui._WorkflowPanel.draw(_stage_proxy(panel, "ANIMATION"), context)
     target = getattr(context.scene.humanoid_settings, "target", None)
     if target is not None:
@@ -201,19 +206,21 @@ def _draw_export(panel, context, ui, working_asset_ui):
     if target is None:
         layout.label(text="Create or choose an asset first.", icon="INFO"); return
     setup = layout.box(); setup.label(text="DESTINATION", icon="EXPORT"); setup.prop(settings, "output_target")
-    if settings.output_target == "CURA": setup.label(text="STL â€¢ current pose â€¢ millimetres â€¢ one solid")
+    if settings.output_target == "CURA": setup.label(text="STL · current pose · millimetres · one solid")
     else:
         setup.prop(settings, "asset_use"); setup.prop(settings, "require_textures")
-    validation = layout.box(); validation.label(text="READINESS", icon="CHECKMARK")
+    validation = layout.box(); validation.label(text="LAST VALIDATION", icon="CHECKMARK")
     if settings.output_target != "CURA": validation.operator("humanoid.prepare_materials", text="Add Missing Materials", icon="MATERIAL")
     action = validation.row(); action.scale_y = 1.2; action.operator("humanoid.validate_character", text="Run Validation", icon="CHECKMARK")
     snapshot = settings.validation_results
     if snapshot:
         errors = sum(row.status == "ERROR" for row in snapshot); warnings = sum(row.status == "WARN" for row in snapshot); passes = sum(row.status == "PASS" for row in snapshot)
-        validation.label(text=f"{errors} errors  â€¢  {warnings} warnings  â€¢  {passes} passed", icon="CHECKMARK" if errors == 0 else "ERROR")
-    else: validation.label(text="Run validation to check readiness.", icon="INFO")
+        validation.label(text=f"{errors} errors  ·  {warnings} warnings  ·  {passes} passed", icon="CHECKMARK" if errors == 0 else "ERROR")
+    else: validation.label(text="Validate after changing the asset or destination.", icon="INFO")
     readiness_rows = snapshot if settings.output_target == "CURA" else ui._export_issues(context)
     ready = ui.is_ready(readiness_rows)
+    if snapshot and settings.output_target != "CURA" and ready != ui.is_ready(snapshot):
+        validation.label(text="Asset readiness changed. Run Validation again.", icon="INFO")
     confidence = layout.box(); confidence.label(text="READY TO EXPORT" if ready else "NOT READY YET", icon="CHECKMARK" if ready else "ERROR")
     export_row = confidence.row(); export_row.scale_y = 1.6; export_row.enabled = ready
     export_row.operator("humanoid.export_asset", text="Export Asset", icon="EXPORT")
