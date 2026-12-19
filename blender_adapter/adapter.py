@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Translate core mesh data into Blender data; no provider-specific generation rules here."""
 
-from math import isfinite
+from math import isfinite, radians
 from uuid import uuid4
 
 from .core import ObjectMesh, Skeleton
@@ -9,6 +9,11 @@ from .core import ObjectMesh, Skeleton
 
 _ASSET_ID = "asset_assistant_asset_id"
 _ASSET_SOURCE = "asset_assistant_source"
+
+
+# Presentation defaults for freshly generated assets only. Leave components,
+# imported meshes and existing artist edits alone.
+_SMOOTH_ANGLES = {"avian": radians(60)}
 
 
 def _populate_mesh(data, part, coordinate_scale):
@@ -74,6 +79,11 @@ def create_asset(mesh: ObjectMesh, *, name="Asset", scene=None, skeleton=None,
             data = bpy.data.meshes.new(name + "." + part.name)
             created_meshes.append(data)
             _populate_mesh(data, part, coordinate_scale)
+            angle = _SMOOTH_ANGLES.get(part.name)
+            if angle is not None:
+                data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
+                data.set_sharp_from_angle(angle=angle)
+                data.update()
             obj = bpy.data.objects.new(name + "." + part.name, data)
             created_objects.append(obj)
             obj.parent = root
