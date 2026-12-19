@@ -83,6 +83,11 @@ with tempfile.TemporaryDirectory() as directory:
         bird_rig = next(obj for obj in bird.children if obj.type == "ARMATURE")
         body = next(obj for obj in bird.children if obj.type == "MESH")
         assert "wing.upper.left" in bird_rig.data.bones
+        assert all(face.use_smooth for face in body.data.polygons)
+        sharp = {edge.key for edge in body.data.edges if edge.use_edge_sharp}
+        assert 0 < len(sharp) < len(body.data.edges)
+        body.data.polygons[0].use_smooth = False
+        shading = tuple(face.use_smooth for face in body.data.polygons)
         original = tuple(tuple(vertex.co) for vertex in body.data.vertices)
         inspection = Path(directory) / "avian-inspection.json"
         request_path = Path(directory) / "avian-request.json"
@@ -96,10 +101,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert tuple(tuple(vertex.co) for vertex in body.data.vertices) == original
         preview = bpy.data.objects[scene["asset_assistant_model_preview_root"]]
         preview_body = next(obj for obj in preview.children if obj.type == "MESH")
+        assert tuple(face.use_smooth for face in preview_body.data.polygons) == shading
+        assert {e.key for e in preview_body.data.edges if e.use_edge_sharp} == sharp
         expected = tuple(tuple(vertex.co) for vertex in preview_body.data.vertices)
         assert expected != original
         assert bpy.ops.asset_assistant.model_apply_previewed() == {"FINISHED"}
         assert tuple(tuple(vertex.co) for vertex in body.data.vertices) == expected
+        assert tuple(face.use_smooth for face in body.data.polygons) == shading
+        assert {e.key for e in body.data.edges if e.use_edge_sharp} == sharp
         assert next(obj for obj in bird.children if obj.type == "ARMATURE") == bird_rig
         assert any(mod.type == "ARMATURE" and mod.object == bird_rig for mod in body.modifiers)
         assert len(body.vertex_groups) > 0

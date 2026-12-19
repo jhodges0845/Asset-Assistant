@@ -14,6 +14,27 @@ _PREVIEW_HIDDEN_KEY = "asset_assistant_model_preview_hidden"
 _PREVIEW_MARKER = "asset_assistant_model_preview"
 
 
+def _match_avian_shading(root, preview):
+    # Semantic apply moves vertices in place. Preview must also retain the
+    # original face shading and creases, including flat legacy birds.
+    def body(asset):
+        return next((obj.data for obj in asset.children
+                     if obj.type == "MESH" and obj.get("part_name") == "avian"), None)
+
+    source, target = body(root), body(preview)
+    if source is None or target is None or len(source.polygons) != len(target.polygons):
+        return
+    if any(tuple(a.vertices) != tuple(b.vertices)
+           for a, b in zip(source.polygons, target.polygons)):
+        return
+    sharp = {edge.key for edge in source.edges if edge.use_edge_sharp}
+    for edge in target.edges:
+        edge.use_edge_sharp = edge.key in sharp
+    for src, dst in zip(source.polygons, target.polygons):
+        dst.use_smooth = src.use_smooth
+    target.update()
+
+
 def _walk(root):
     yield root
     for child in root.children_recursive:
@@ -102,6 +123,8 @@ def _build_preview(context, root, request):
         scene=context.scene,
         materials=materials,
     )
+    if snapshot.provider_key == "avian" and not plan.requested_parameter_changes:
+        _match_avian_shading(root, preview)
     preview.matrix_world = root.matrix_world.copy()
     preview[_PREVIEW_MARKER] = True
     preview["object_type"] = snapshot.provider_key
