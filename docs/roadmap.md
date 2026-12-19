@@ -2,6 +2,11 @@
 
 This is the working source of truth for current development priorities. Before continuing development, verify live GitHub main, open PRs, and CI state rather than assuming the state recorded here is still current.
 
+## 2026-12-19 Godot playback verification
+
+- [x] Run the combined viewer in Godot 4.8 with `--headless --path REVIEW -- --check`. After 200 ms of warmup, check finite bone poses, movement and same-phase repeatability over one cycle for each of nine clips. A frozen Human Walk control failed as expected. Rock checks cover range metadata and triangle counts.
+- [ ] Keep #220 and #399 open for visual review. A repeatable pose does not establish smooth movement at the loop boundary, rendered visibility or natural gait.
+
 ## 2026-12-16 pre-alpha review build
 
 See [engineering evidence](alpha-evidence.md) and the [single owner walkthrough](alpha-acceptance.md). This checkpoint supersedes older issue inventories. No release or merge approved.
