@@ -4,7 +4,7 @@ Use a copy of the extracted review folder. Leave all original artist files close
 
 ## 1. Watch the candidate
 
-- [ ] Import Godot/project.godot with Godot 4.8, open the project and press F5. The 12 views advance every five seconds. Space pauses and the arrow keys select a view. Expect one visible asset, no missing geometry and no stuck pose at transitions. Compare the actual cadence here. The three GIFs compare matching phases at equal speed and omit Idle.
+- [ ] Import Godot/project.godot with Godot 4.8, open the project and press F5. The 12 views advance every five seconds. Space pauses playback. Left and Right select a view. While paused, Up advances an animated pose by 1/60 second and Down steps back. Changing views while paused starts the next clip at zero. Expect one visible asset, no missing geometry and no stuck pose at transitions. Compare the actual cadence here. The three GIFs compare matching phases at equal speed and omit Idle.
 - [ ] Human views 1–3. Check shoulders, hips and heels. Walk should maintain support and Run should show a brief airborne interval. Watch for stiff arms, collapsing joints and foot drift relative to the in-place stride.
 - [ ] Quadruped views 4–6. Look for separate four-beat walking steps, paired diagonal Run contacts, stable paws and smooth hock bends.
 - [ ] Avian views 7–9. Check folded wings in Idle and Walk, then symmetrical extension and recovery in Flight. This is airborne motion with no takeoff or landing. Expect a faceted bird.
