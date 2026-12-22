@@ -49,4 +49,4 @@ for how to switch actions without losing edits.
 
 Human now uses the provider key `human`. Pre-alpha files using the retired Human identifiers must be regenerated; no Human identity migration is supplied.
 
-[Export workflow](targets.md) explains formats and destination preparation. [Roadmap](roadmap.md) is the source of truth for active milestone work.
+[Export workflow](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/targets.md) explains formats and destination preparation. [Roadmap](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/roadmap.md) is the source of truth for active milestone work.

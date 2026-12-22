@@ -28,42 +28,56 @@ def validate_provider(provider):
         value = getattr(provider, field, None)
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Provider " + field + " must be a nonempty string")
+    _validate_capabilities(provider)
+    _validate_parameters(provider)
+    _validate_semantic_targets(provider)
+    return provider
+
+
+def _validate_capabilities(provider):
+    # These three flags are mandatory even on a static provider. Later
+    # capabilities default to False for providers written before their addition.
     for field in ("supports_rig", "supports_idle", "uses_skin_weights"):
         if not isinstance(getattr(provider, field, None), bool):
             raise TypeError(provider.key + ": " + field + " must be a boolean")
-    supports_locomotion = getattr(provider, "supports_locomotion", False)
-    supports_flight = getattr(provider, "supports_flight", False)
-    supports_run = getattr(provider, "supports_run", False)
-    supports_materials = getattr(provider, "supports_materials", False)
-    for name, value in (("supports_locomotion", supports_locomotion), ("supports_flight", supports_flight), ("supports_run", supports_run), ("supports_materials", supports_materials)):
-        if not isinstance(value, bool):
-            raise TypeError(provider.key + ": " + name + " must be a boolean")
-    if provider.supports_idle and not provider.supports_rig:
-        raise ValueError(provider.key + ": idle support requires rig support")
-    if supports_locomotion and not provider.supports_rig:
-        raise ValueError(provider.key + ": locomotion support requires rig support")
-    if supports_flight and not provider.supports_rig:
-        raise ValueError(provider.key + ": flight support requires rig support")
-    if supports_run and not provider.supports_rig:
-        raise ValueError(provider.key + ": run support requires rig support")
-    if provider.uses_skin_weights and not provider.supports_rig:
-        raise ValueError(provider.key + ": skin weights require rig support")
+
+    clips = ["idle"] if provider.supports_idle else []
+    for method in ("locomotion", "flight", "run"):
+        if _optional_flag(provider, "supports_" + method):
+            clips.append(method)
+    materials = _optional_flag(provider, "supports_materials")
+
+    if not provider.supports_rig:
+        if clips:
+            raise ValueError(provider.key + ": " + clips[0] + " support requires rig support")
+        if provider.uses_skin_weights:
+            raise ValueError(provider.key + ": skin weights require rig support")
+
     locomotion_label = getattr(provider, "locomotion_label", None)
     if locomotion_label is not None and (not isinstance(locomotion_label, str) or not locomotion_label.strip()):
         raise ValueError(provider.key + ": locomotion_label must be a nonempty string when declared")
 
     required = ["mesh"]
-    if provider.supports_rig: required.append("skeleton")
-    if provider.supports_idle: required.append("idle")
-    if supports_locomotion: required.append("locomotion")
-    if supports_flight: required.append("flight")
-    if supports_run: required.append("run")
-    if provider.uses_skin_weights: required.append("skin_weights")
-    if supports_materials: required.append("materials")
+    if provider.supports_rig:
+        required.append("skeleton")
+    required.extend(clips)
+    if provider.uses_skin_weights:
+        required.append("skin_weights")
+    if materials:
+        required.append("materials")
     for method in required:
         if not callable(getattr(provider, method, None)):
             raise TypeError(provider.key + ": required method " + method + " must be callable")
 
+
+def _optional_flag(provider, name):
+    value = getattr(provider, name, False)
+    if not isinstance(value, bool):
+        raise TypeError(provider.key + ": " + name + " must be a boolean")
+    return value
+
+
+def _validate_parameters(provider):
     parameters = getattr(provider, "parameters", None)
     if not isinstance(parameters, tuple):
         raise TypeError(provider.key + ": parameters must be a tuple of Parameter definitions")
@@ -75,6 +89,8 @@ def validate_provider(provider):
             raise ValueError(provider.key + ": parameter keys must be nonempty and unique")
         keys.add(parameter.key)
 
+
+def _validate_semantic_targets(provider):
     semantic_targets = getattr(provider, "semantic_targets", ())
     if not isinstance(semantic_targets, tuple):
         raise TypeError(provider.key + ": semantic_targets must be a tuple")
@@ -89,10 +105,12 @@ def validate_provider(provider):
         if any(not isinstance(op, str) or not op.strip() for op in target.operations):
             raise ValueError(provider.key + ": semantic target operations must be nonempty strings")
         semantic_keys.add(target.key)
-    return provider
 
 
-OBJECT_TYPES = {provider.key: validate_provider(provider) for provider in (HumanoidProvider(), HumanProvider(), BoxProvider(), QuadrupedProvider(), AvianProvider())}
+OBJECT_TYPES = {
+    provider.key: validate_provider(provider)
+    for provider in (HumanoidProvider(), HumanProvider(), BoxProvider(), QuadrupedProvider(), AvianProvider())
+}
 
 
 def canonical_provider_key(key):

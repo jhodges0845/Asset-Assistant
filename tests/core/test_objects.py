@@ -77,11 +77,13 @@ class ObjectProviderTests(unittest.TestCase):
                  dict(uses_skin_weights='yes'), dict(uses_skin_weights=True),
                  dict(supports_materials='yes'), dict(supports_materials=True),
                  dict(supports_locomotion='yes'), dict(supports_locomotion=True),
+                 dict(supports_flight='yes'), dict(supports_flight=True),
                  dict(supports_run='yes'), dict(supports_run=True),
                  dict(supports_rig=True),
                  dict(supports_rig=True, skeleton=lambda values: None, supports_idle=True),
                  dict(supports_rig=True, skeleton=lambda values: None, uses_skin_weights=True),
                  dict(supports_rig=True, skeleton=lambda values: None, supports_locomotion=True),
+                 dict(supports_rig=True, skeleton=lambda values: None, supports_flight=True),
                  dict(supports_rig=True, skeleton=lambda values: None, supports_run=True),
                  dict(mesh=None), dict(key=''), dict(label='')]
         for changes in cases:

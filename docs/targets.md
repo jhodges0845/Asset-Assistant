@@ -38,11 +38,14 @@ Game export accepts the supported Principled/image-texture subset and preserves 
 
 ### Godot
 
-Godot uses GLB by default. Generated Idle/Walk clips can be packaged together through the generated animation-library workflow. Current Blender versions use Actions-based glTF animation export while legacy Blender uses the compatible temporary NLA organization. Verify Skeleton3D, skinning, texture and clip playback in destination.
+Godot uses GLB by default. Blender exports generated clips together through
+glTF Actions mode. For separate glTF, choose an empty folder and keep the
+binary and texture files with the scene. Check Skeleton3D, skinning, textures
+and clip playback after import.
 
 ### Unity
 
-Unity uses FBX and can carry generated Idle/Walk together as separate animation stacks. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
+Unity uses FBX with a separate animation stack for each generated clip. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
 
 For generated clips with fractional-frame endpoints, turn off **Resample Curves** in Unity's model **Animation** import settings, then Apply. The FBX preserves the original playback FPS and dense timestamp samples; Unity's default resampling can change the last pose even when the displayed duration is correct. In Unity 2020.3.31f1, the default Human Idle/Walk/Run imported at 4/1.2/0.72 seconds with exact first/last baked-skin agreement when resampling was disabled, both with default keyframe reduction and with compression off. Disabling compression alone did not preserve the Walk/Run endpoints. This verifies duration and loop closure, not artistic motion, avatar mapping or all Unity versions.
 
@@ -63,7 +66,7 @@ Validation checks the prepared printable result for important geometry condition
 
 ## Verification scope
 
-Automated integration tests run in Blender 2.92.0 and 5.2.1 LTS, plus standalone Python 3.9-3.12. Coverage exercises UI operators, snapshot-based export gating, fresh export preflight, material preparation, scene scoping, FBX/GLB animation packaging, texture behavior, Cura Human preparation/scale behavior and isolated packaged-add-on export paths.
+CI runs integration tests in Blender 5.2.1 and core tests on Python 3.9 through 3.12. Coverage exercises UI operators, snapshot-based export gating, fresh export preflight, material preparation, scene scoping, FBX/GLB animation packaging, texture behavior, Cura Human preparation/scale behavior and isolated packaged-add-on export paths.
 
 Human 1.0 has completed manual destination evidence for Godot, Unity and Unreal. Cura has earlier Box slicing evidence plus automated Human preparation and scaling coverage; broader representative Human slicing/physical-print review remains separate certification work. See [Target verification](target-verification.md).
 

@@ -9,31 +9,46 @@ Call `validate_provider(provider)` before adding a new instance. Built-in provid
 - Unique string `key` and user-facing `label`.
 - `parameters`: a tuple of `Parameter` definitions used to build the input UI.
 - `mesh(values)`: return an immutable `ObjectMesh` with named `MeshPart` entries. Validate input values in the provider. Geometry coordinates are centimetres; the Blender adapter converts them using scene unit scale.
-- Boolean `supports_rig`, `supports_idle`, and `uses_skin_weights` capability declarations.
-- `supports_locomotion` for providers that expose a locomotion clip. For backward compatibility, providers that omit it are treated as `False`.
-- Optional `locomotion_label` for the artist-facing name of a locomotion clip. Shared behavior defaults to `Walk`; providers may use a more accurate name such as Avian `Flight` without changing the generic capability contract.
-- `supports_run` for providers that expose a Run clip. For backward compatibility, providers that omit it are treated as `False`.
-- `supports_materials` for providers that participate in generated surfacing. For backward compatibility, providers that omit it are treated as `False`.
 
-A static provider may set all capabilities false and only implement `mesh(values)`.
+## Capabilities and methods
 
-When `supports_rig` is true, implement `skeleton(values)` returning `Skeleton`. When `uses_skin_weights` is also true, implement `skin_weights(mesh, values)`. The generated root retains parameter values so rigging can happen later without using the currently selected Generator type or its current input values.
+Declare `supports_rig`, `supports_idle` and `uses_skin_weights` as booleans
+on every provider. Other flags default to false. A static provider can set
+all three required flags to false and implement only `mesh(values)`.
 
-When `supports_idle` is true, implement `idle(duration, strength)`. Idle support requires rig support. When `supports_locomotion` is true, implement `locomotion(duration, strength)`; locomotion support also requires rig support. When `supports_run` is true, implement `run(duration, strength)`; Run support also requires rig support. Animation tracks use rest-armature-space axes and seconds/radians; anatomy and motion design belong with the provider rather than shared Blender workflow code.
+| Enabled flag | Required method | Result |
+| --- | --- | --- |
+| `supports_rig` | `skeleton(values)` | Rest skeleton |
+| `uses_skin_weights` | `skin_weights(mesh, values)` | Deformation weights |
+| `supports_idle` | `idle(duration, strength)` | Resting cycle |
+| `supports_locomotion` | `locomotion(duration, strength)` | Walk by default |
+| `supports_flight` | `flight(duration, strength)` | Flight cycle |
+| `supports_run` | `run(duration, strength)` | Run cycle |
+| `supports_materials` | `materials(values)` | Portable material specifications |
+
+Skin weights and all animation capabilities require rig support. The generated
+root stores the parameters used to build the asset. Use these values for
+rigging even if the artist has changed the inputs in **Create > Generate**.
+
+Animation tracks use rest-armature-space axes, seconds and radians. Providers
+may set a nonempty `locomotion_label`. Avian uses Walk for locomotion and
+declares Flight separately, so both clips can coexist on the same rig.
 
 When `supports_materials` is true, implement `materials(values)` returning portable `MaterialSpec` entries. Each spec identifies the mesh part or parts it owns and supplies conservative base-color/metallic/roughness PBR intent. A material may also carry an `ImageTextureSpec` for generated RGBA base-color image data. The texture contract contains only a name, dimensions, and normalized pixels, so it remains host-independent and has no filesystem dependency.
 
 The Blender adapter translates that intent into ordinary editable Principled materials and, when present, an editable Blender Image Texture node connected directly to Base Color. Existing artist assignments remain authoritative. Generated image data is intentionally simple foundation data; it is not destination certification or finished artwork.
 
-Human, Quadruped, and Avian all exercise the portable provider model with distinct body plans. Avian additionally proves that the locomotion capability does not require a Walk-shaped motion model: its canonical locomotion action is `Flight`, while the shared Blender action/export path remains the same.
-
 ## Blender workflow and compatibility
 
 Mesh objects use `part_name` for shared binding/material assignment; `body_part` remains a fallback for older saved assets. Existing root tags, package names, and operator IDs are retained for saved-file/script compatibility, including the historical humanoid fallback when no `object_type` is stored. New generated assets must store their actual canonical provider key.
 
-The artist-facing Generator currently exposes **Human**, **Quadruped**, **Avian**, and **Box**. New provider code, generated metadata, tests, materials, and module names use those canonical identities. Earlier saved provider identifiers are accepted only through a narrow lookup compatibility map rather than preserved throughout the implementation.
+**Create > Generate** exposes Human, Quadruped, Avian and Box. The registry
+also contains the internal Humanoid fixture. The legacy key `dog` resolves
+to `quadruped` through `canonical_provider_key()`.
 
-Rig and animation operator polls inspect the selected asset's provider capabilities. Rigging requires no existing armature; generated animation requires exactly one. Human and Quadruped expose Idle/Walk/Run according to capabilities; Avian exposes Idle/Flight. Static assets cannot invoke these operators merely because a different Generator type is selected for future generation.
+Rigging requires an asset without an armature. Animation requires exactly one
+rig. Operator polls read the selected asset's capabilities, so changing the
+generation dropdown cannot enable animation on a static asset.
 
 Generated clips are separate editable Blender actions. Selecting an existing generated clip activates it rather than overwriting its keys. Artist actions, NLA tracks, drivers, constraints, and manual pose work remain authoritative and are not silently replaced by generated animation.
 
