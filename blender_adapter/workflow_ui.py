@@ -218,6 +218,8 @@ def _draw_destination(layout, settings):
     setup = layout.box()
     setup.label(text="DESTINATION", icon="EXPORT")
     setup.prop(settings, "output_target")
+    if settings.output_target == "GODOT":
+        setup.prop(settings, "godot_format")
     if settings.output_target == "CURA":
         setup.label(text="STL · current pose · millimetres · one solid")
     else:

@@ -1,7 +1,11 @@
 # Export files from Blender
 
 In the **Asset Assistant** sidebar, open **Export**. Select the asset and
-destination, then use **Run Validation**. The report shows the results of the
+destination, then use **Run Validation**. For Godot, **File Format** defaults to
+**GLB (.glb)** for one portable file. Choose **Separate glTF (.gltf)** for editable
+JSON with external binary and texture files; export to an empty folder and keep
+the files together. The file picker suggests the selected suffix; an explicitly
+typed supported suffix overrides that suggestion. The report shows the results of the
 last explicit check. Export runs a fresh preflight before writing the file.
 
 | Destination | Output | Included |
