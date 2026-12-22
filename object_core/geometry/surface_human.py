@@ -131,19 +131,30 @@ def generate_surface_human(spec=SurfaceHumanSpec(), *, include_arm_indices=False
                 y-=.0025*_bell(x,0,.01)*_bell(z,1.10,.014)*mask
                 y+=.004*spec.muscle_definition*_bell(z,1.414-abs(x)*.13,.009)*mask
                 if z>1.54:
-                    y+=mask*(.020*_bell(x,0,.010)*_bell(z,1.624,.030)+.024*_bell(x,0,.014)*_bell(z,1.605,.010)
-                        -.010*_bell(abs(x),.030,.018)*_bell(z,1.631,.013)
-                        +.004*_bell(abs(x),.032,.023)*_bell(z,1.648,.007)
+                    y+=mask*(.020*_bell(x,0,.010)*_bell(z,1.624,.030)+.019*_bell(x,0,.018)*_bell(z,1.605,.012)
+                        -.010*_bell(abs(x),.030,.018)*_bell(z,1.641,.014)
+                        +.004*_bell(abs(x),.032,.023)*_bell(z,1.656,.008)
                         +.006*_bell(abs(x),.046,.016)*_bell(z,1.610,.013)
                         +.006*_bell(x,0,.028)*_bell(z,1.577,.007)
                         +.004*_bell(x,0,.024)*_bell(z,1.587,.003)
                         -.003*_bell(x,0,.025)*_bell(z,1.583,.0018))
+                    # Recess the opening between two soft lids; reserve the globe for
+                    # a future component. A smooth taper avoids cuts at the corners.
+                    eye=(abs(x)-.031)/.018
+                    span=exp(-eye**4)
+                    arch=exp(-.85*eye*eye)
+                    mid=1.641+.0012*eye
+                    dz=z-mid
+                    y+=s*s*span*(-.008*exp(-(dz/(.0065*arch+.0008))**4)
+                        +.0045*_bell(dz,.009*arch,.0034)
+                        +.003*_bell(dz,-.0075*arch,.003))
             else:
                 y+=.003*spec.muscle_definition*_bell(x,0,.014)*_bell(z,1.27,.14)*(-s)**4
                 y-=.005*spec.muscle_definition*_bell(abs(x),.065,.033)*_bell(z,1.36,.046)*(-s)**4
             # Integrated ear relief in the same surface, with a shallow concha.
             ear=_bell(z,1.627,.024)*abs(c)**30
-            x+=(1 if c>=0 else -1)*.012*ear
+            bowl=_bell(z,1.629,.014)*_bell(s,-.055,.12)
+            x+=(1 if c>=0 else -1)*abs(c)**8*(.016*ear-.012*bowl)
             points.append((x,y,z))
         rings.append(b.ring(points))
     # Shoulder windows: remove a rectangular patch and stitch its actual perimeter.
