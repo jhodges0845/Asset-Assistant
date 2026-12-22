@@ -82,10 +82,14 @@ class HUMANOID_PG_settings(bpy.types.PropertyGroup):
         ("EXPORT", "Export", "Prepare and export a file for the selected application"),
     ])
     output_target: EnumProperty(name="Export To", default="GODOT", update=_clear_report, items=[
-        ("GODOT", "Godot (.glb)", "Meshes, materials, rig and animation in GLB"),
+        ("GODOT", "Godot", "Export meshes, materials, rig and animation as GLB or separate glTF"),
         ("UNITY", "Unity (.fbx)", "Meshes, materials, rig and animation in FBX"),
         ("UNREAL", "Unreal Engine (.fbx)", "Meshes, materials, rig and animation in FBX"),
         ("CURA", "Cura (.stl)", "Current pose as a closed solid in millimetres"),
+    ])
+    godot_format: EnumProperty(name="File Format", default="GLB", items=[
+        ("GLB", "GLB (.glb)", "One portable file with embedded resources"),
+        ("GLTF_SEPARATE", "Separate glTF (.gltf)", "JSON with external binary and texture files; use an empty folder"),
     ])
     last_export: StringProperty()
     target: PointerProperty(name="Object", type=bpy.types.Object, poll=_character_poll, update=_clear_report)
@@ -311,8 +315,13 @@ class HUMANOID_OT_validate(bpy.types.Operator):
 
 def _output_adapter(context):
     settings = context.scene.humanoid_settings
-    return get_adapter(settings.output_target, asset_use=settings.asset_use,
-                       require_textures=settings.require_textures if settings.output_target != 'CURA' else False)
+    adapter = get_adapter(settings.output_target, asset_use=settings.asset_use,
+                          require_textures=settings.require_textures if settings.output_target != 'CURA' else False)
+    # The picker and suffixless exports share this default. An explicit supported
+    # filename still wins, including for existing scripts and saved workflows.
+    if settings.output_target == 'GODOT' and settings.godot_format == 'GLTF_SEPARATE':
+        adapter.default_extension = '.gltf'
+    return adapter
 
 
 def _export_issues(context):

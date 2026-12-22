@@ -7,6 +7,8 @@ import math
 import sys
 import tempfile
 from zipfile import ZipFile
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import bpy
 
@@ -75,7 +77,23 @@ with tempfile.TemporaryDirectory() as directory:
 
         # Exercise the installed provider and external-file workflow, with no
         # source-tree imports available to conceal missing packaged modules.
-        scene.humanoid_settings.object_type = "avian"
+        # Draw the installed Create renderer into a recording layout. This checks
+        # what the registered add-on asks Blender to show, not on-screen pixels.
+        from humanoid_blender import presentation_registry, ui, workflow_ui
+        def recording_layout():
+            layout = Mock()
+            for control in ("box", "row", "column", "split"):
+                getattr(layout, control).return_value = layout
+            return layout
+
+        for key in ("avian", "box", "human", "quadruped", "avian"):
+            scene.humanoid_settings.object_type = key
+            layout = recording_layout()
+            presentation_registry.registry.resolve("workspace.create")(
+                SimpleNamespace(layout=layout), bpy.context, ui, None, None)
+            labels = [call.kwargs.get("text", "") for call in layout.label.call_args_list]
+            assert any("low-poly Avian" in text for text in labels) == (key == "avian")
+            assert any("Beta" in text for text in labels) == (key == "avian")
         assert bpy.ops.humanoid.generate_blockout() == {"FINISHED"}
         bird = scene.humanoid_settings.target
         assert bird["object_type"] == "avian"
@@ -148,6 +166,22 @@ with tempfile.TemporaryDirectory() as directory:
         for target_key, extension in (("GODOT", ".glb"), ("GODOT", ".gltf"), ("UNITY", ".fbx"),
                                       ("UNREAL", ".fbx"), ("CURA", ".stl")):
             scene.humanoid_settings.output_target = target_key
+            settings = scene.humanoid_settings
+            layout = recording_layout()
+            workflow_ui._draw_destination(layout, settings)
+            assert any(call.args[1] == "godot_format" for call in layout.prop.call_args_list) == (target_key == "GODOT")
+            if target_key == "GODOT":
+                if extension == ".glb":
+                    assert settings.godot_format == "GLB"
+                else:
+                    settings.godot_format = "GLTF_SEPARATE"
+            # Headless Blender has no native picker. Exercise the real invoke path
+            # through filename construction; capture only the OS picker handoff.
+            picker = SimpleNamespace(scene=scene, object=bpy.context.object, window_manager=Mock())
+            operator = SimpleNamespace()
+            assert ui.HUMANOID_OT_export.invoke(operator, picker, None) == {"RUNNING_MODAL"}
+            picker.window_manager.fileselect_add.assert_called_once_with(operator)
+            assert operator.filepath == box.name + extension
             # Changing the export target intentionally invalidates the cached
             # validation snapshot. Refresh it explicitly before exercising the
             # packaged add-on's lightweight export poll.
@@ -158,7 +192,19 @@ with tempfile.TemporaryDirectory() as directory:
             if extension == ".gltf":
                 export_path = Path(directory) / "separate" / export_path.name
                 export_path.parent.mkdir()
-            assert bpy.ops.humanoid.export_asset(filepath=str(export_path)) == {"FINISHED"}
+            # A basename with no extension must produce the selected container.
+            assert bpy.ops.humanoid.export_asset(filepath=str(export_path.with_suffix(""))) == {"FINISHED"}
+            if extension == ".glb":
+                assert export_path.read_bytes()[:4] == b"glTF"
+            elif extension == ".gltf":
+                document = json.loads(export_path.read_text())
+                assert document["buffers"] and all((export_path.parent / item["uri"]).is_file()
+                                                   for item in document["buffers"])
+                # Preserve existing callers that explicitly pass .glb even when
+                # the saved scene currently prefers separate glTF.
+                explicit = Path(directory) / "explicit.glb"
+                assert bpy.ops.humanoid.export_asset(filepath=str(explicit)) == {"FINISHED"}
+                assert explicit.read_bytes()[:4] == b"glTF"
             assert export_path.stat().st_size > 0
             paths.append(export_path)
 

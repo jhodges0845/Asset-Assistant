@@ -112,6 +112,9 @@ def _draw_generate(panel, context, ui, working_asset_ui):
     _draw_asset_tiles(create, settings, ui)
     if settings.object_type == "human":
         create.label(text="Generate, then open Animate > Rig & Pose.", icon="INFO")
+    elif settings.object_type == "avian":
+        create.label(text="Alpha: low-poly Avian model.", icon="INFO")
+        create.label(text="More shape detail is planned for Beta.")
     create.separator(factor=0.7)
 
     setup_title = create.row(align=True)
