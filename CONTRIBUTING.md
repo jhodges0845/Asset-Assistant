@@ -9,14 +9,40 @@ Thank you for helping improve Asset Assistant. The project is an artist-first, o
 - For significant changes, open an issue to discuss scope and acceptance criteria before implementing.
 - Be respectful of artists' edits: avoid destructive changes to existing assets and saved work.
 
-## Development and testing
+## Find the code
 
-- Target Blender **5.2.1** for Blender integration behavior.
-- Keep reusable logic in the independent Python core and Blender-specific behavior in the adapter.
-- Add or update focused automated tests for changed behavior. Use the existing repository test commands and CI configuration rather than introducing a new test runner.
-- When changing geometry, rigging, animation, materials, UI, or export, include relevant visual or downstream-engine validation evidence when feasible.
-- Do not treat passing automated tests as proof of artistic quality.
-- Keep documentation and roadmap claims aligned with actual behavior.
+- Start with [object_core/objects.py](object_core/objects.py) for the provider registry.
+  Keep geometry, rigging and animation logic independent of Blender.
+- Start with [blender_adapter/__init__.py](blender_adapter/__init__.py) for add-on
+  setup. Workspace renderers are composed before Blender registers the UI.
+  Add paired feature hooks in `_features()` so teardown follows reverse order.
+- Follow [workflow_ui.py](blender_adapter/workflow_ui.py) for workspace layout
+  and [presentation_registry.py](blender_adapter/presentation_registry.py)
+  for renderer ownership and ordering. Preserve explicit preview, apply and cancel.
+- For Human-specific work, see the [code map](docs/human-workflow.md#reading-the-code).
+
+## Build and test
+
+Run these commands from the repository root. The core suite uses standard Python.
+CI runs it on Python 3.9 through 3.12.
+
+```sh
+python -m unittest discover -s tests/core -v
+python -m scripts.build_blender_addon
+```
+
+The builder writes `dist/asset_assistant.zip`. Edit the source packages and
+rebuild after changes. Keep generated archives and review scenes out of commits.
+
+For Blender changes, use **Blender 5.2.1**. Follow the [integration test steps](docs/blender.md#test)
+and [isolated package check](docs/blender.md#check-the-release-zip).
+The [CI workflow](.github/workflows/tests.yml) lists the save/reopen, LOD and
+installer checks. Include focused regression tests and document any skipped checks.
+
+For visual changes, include screenshots or playback evidence when feasible.
+For export changes, identify the destination app and version you tested.
+Keep [manual acceptance](docs/alpha-acceptance.md) separate from automated results.
+Update the affected guides and roadmap when behavior or scope changes.
 
 ## Pull requests
 

@@ -1,8 +1,8 @@
 # Export files from Blender
 
-No console commands are needed. In **Export** in the 3D Viewport sidebar (N), choose the model and its destination. Export Asset opens Blender's standard file browser when the latest explicit validation snapshot has no unresolved errors or warnings. Detailed results and Add Missing Materials live in the Validation sidebar tab. Export shows only a compact readiness indicator, export controls and the last saved path.
-
-Panel headers show an attention icon for unresolved problems or a checkmark when the applicable checks pass. Rigging and Animations show problems relevant to their stage; Validation and Export summarize target requirements. Redraw-time status uses the cached validation snapshot so opening or redrawing the UI does not repeatedly rescan expensive geometry/animation state. Export execution still performs a fresh validation preflight before writing any file.
+In the **Asset Assistant** sidebar, open **Export**. Select the asset and
+destination, then use **Run Validation**. The report shows the results of the
+last explicit check. Export runs a fresh preflight before writing the file.
 
 | Destination | Output | Included |
 | --- | --- | --- |
@@ -15,8 +15,8 @@ Panel headers show an attention icon for unresolved problems or a checkmark when
 
 1. Build the current add-on with `python -m scripts.build_blender_addon`, install `dist/asset_assistant.zip`, and restart Blender if an older build was loaded.
 2. Generate or choose the model. Add only the rigging/animation stages supported by that provider and asset use.
-3. Open Export and choose the destination. For game assets, open Validation and click **Add Missing Materials** or assign your own. The helper adds neutral Principled materials only to missing assignments and supports Undo; it does not replace existing art.
-4. Run **Validation** explicitly after target or asset changes. Resolve reported errors/warnings. Missing textures need actual image data; textured models need UVs. Generated Human textures are packed for self-contained export. Procedural shader/mapping graphs may still require baking for portable target use.
+3. In **Export**, choose the destination. For game assets, use **Add Missing Materials** or assign your own. The helper fills empty assignments and preserves existing materials.
+4. Click **Run Validation** after changing the asset or destination. Resolve warnings and errors. Textured models need UVs and image data. Procedural shaders may need baking.
 5. When **Export Asset** enables, click it, choose an existing directory and filename, then confirm. Export performs another fresh preflight after the file browser closes before writing.
 6. Import through the destination application's normal UI. There is no custom destination connector to install.
 
@@ -38,11 +38,14 @@ Game export accepts the supported Principled/image-texture subset and preserves 
 
 ### Godot
 
-Godot uses GLB by default. Generated Idle/Walk clips can be packaged together through the generated animation-library workflow. Current Blender versions use Actions-based glTF animation export while legacy Blender uses the compatible temporary NLA organization. Verify Skeleton3D, skinning, texture and clip playback in destination.
+Godot uses GLB by default. Blender exports generated clips together through
+glTF Actions mode. For separate glTF, choose an empty folder and keep the
+binary and texture files with the scene. Check Skeleton3D, skinning, textures
+and clip playback after import.
 
 ### Unity
 
-Unity uses FBX and can carry generated Idle/Walk together as separate animation stacks. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
+Unity uses FBX with a separate animation stack for each generated clip. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
 
 For generated clips with fractional-frame endpoints, turn off **Resample Curves** in Unity's model **Animation** import settings, then Apply. The FBX preserves the original playback FPS and dense timestamp samples; Unity's default resampling can change the last pose even when the displayed duration is correct. In Unity 2020.3.31f1, the default Human Idle/Walk/Run imported at 4/1.2/0.72 seconds with exact first/last baked-skin agreement when resampling was disabled, both with default keyframe reduction and with compression off. Disabling compression alone did not preserve the Walk/Run endpoints. This verifies duration and loop closure, not artistic motion, avatar mapping or all Unity versions.
 
@@ -63,7 +66,7 @@ Validation checks the prepared printable result for important geometry condition
 
 ## Verification scope
 
-Automated integration tests run in Blender 2.92.0 and 5.2.1 LTS, plus standalone Python 3.9-3.12. Coverage exercises UI operators, snapshot-based export gating, fresh export preflight, material preparation, scene scoping, FBX/GLB animation packaging, texture behavior, Cura Human preparation/scale behavior and isolated packaged-add-on export paths.
+CI runs integration tests in Blender 5.2.1 and core tests on Python 3.9 through 3.12. Coverage exercises UI operators, snapshot-based export gating, fresh export preflight, material preparation, scene scoping, FBX/GLB animation packaging, texture behavior, Cura Human preparation/scale behavior and isolated packaged-add-on export paths.
 
 Human 1.0 has completed manual destination evidence for Godot, Unity and Unreal. Cura has earlier Box slicing evidence plus automated Human preparation and scaling coverage; broader representative Human slicing/physical-print review remains separate certification work. See [Target verification](target-verification.md).
 

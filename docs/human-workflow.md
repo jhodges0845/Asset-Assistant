@@ -61,8 +61,8 @@ isolation. Blender tests protect asset lifecycle, rigging, animation and review
 projection. The isolated ZIP test exercises the installed plugin workflow.
 The surface, joint deformation and provisional UVs remain experimental; a passing
 test suite is not anatomical or animation-quality approval.
-See [integration evidence](visual-testing-integration.md) for the implementation
-checkpoint and [standalone geometry guide](mathematical-human-plugin.md) for study controls.
+See [integration evidence](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/visual-testing-integration.md) for the implementation
+checkpoint and [standalone geometry guide](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/mathematical-human-plugin.md) for study controls.
 
 ## Fresh rig and clip library
 

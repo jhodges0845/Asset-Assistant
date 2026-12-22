@@ -12,7 +12,10 @@ and validation are explicit actions on the current asset.
 
 For a Human, follow [Human workflow and code map](human-workflow.md).
 
-The Object field identifies which generated asset Rigging, Animations and Validation operate on. It is set automatically after generation. Choose another generated root in that field to work on an older asset. When the field is empty, a selected part or rig can identify its generated parent. New Generator measurements affect only the next generated asset; later workflow stages use the asset's saved generation parameters.
+Check **Current Asset** before making changes. Generation sets the target
+automatically. Use the **Asset** field to switch to a different generated root.
+Changing inputs in Generate affects the next generation. Rigging and animation
+use the selected asset's saved parameters.
 
 Rigging preserves mesh objects and existing edits where the automatic workflow remains valid. Automatic rigging refuses to overwrite an existing rig, conflicting bone groups, missing/renamed generated parts, or incompatible edited per-part transforms. Moving the common generated parent is supported.
 
@@ -40,8 +43,10 @@ Validation results in Export are explicit snapshots. Redrawing the UI consumes t
 
 ## Provider behavior
 
-Shared workflow code is capability-driven rather than anatomy-driven. Human and Quadruped both exercise connected deforming paths through the same Blender workflow, while Box demonstrates a static provider that skips rigging and animation. Avian uses the same workflow with its own rig and Idle/Flight clips.
+Human and Quadruped support Idle, Walk and Run. Avian supports Idle, Walk
+and Flight. Box skips rigging and animation. See [clip selection](animation.md)
+for how to switch actions without losing edits.
 
 Human now uses the provider key `human`. Pre-alpha files using the retired Human identifiers must be regenerated; no Human identity migration is supplied.
 
-[Export workflow](targets.md) explains formats and destination preparation. [Roadmap](roadmap.md) is the source of truth for active milestone work.
+[Export workflow](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/targets.md) explains formats and destination preparation. [Roadmap](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/roadmap.md) is the source of truth for active milestone work.

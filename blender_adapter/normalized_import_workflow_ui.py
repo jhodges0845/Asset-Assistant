@@ -52,14 +52,11 @@ def _draw_normalized_summary(asset_identity_ui, layout, context):
 
 
 def _draw_animation_adoption(box, target):
-    """Enable adoption from the normalized base rig rather than direct children."""
-    box.label(text="Bring Your Own Animation", icon="IMPORT")
+    """Imported rigs may be nested below the selected asset."""
+    from .workflow_ui import draw_adoption_controls
+
     rigs = asset_rigs(target) if target is not None else ()
-    row = box.row()
-    row.enabled = len(rigs) == 1
-    row.scale_y = 1.15
-    row.operator("asset_assistant.adopt_animation_action", text="Adopt Existing Action", icon="ACTION")
-    box.label(text="Keeps artist curves, NLA and drivers intact.")
+    draw_adoption_controls(box, len(rigs) == 1)
 
 
 def _decorate_asset_summary(asset_identity_ui):
@@ -87,17 +84,9 @@ def _decorate_animate(next_renderer, panel, context, ui_module, animation_names_
     workflow_ui._section_header(panel.layout, "ANIMATION", "Create, preview and manage clips", "ACTION")
     has_single_rig = len(asset_rigs(root)) == 1
     if has_single_rig:
-        panel.layout.separator()
-        clip_box = panel.layout.box()
-        clip_box.label(text="CLIP LIBRARY", icon="ACTION")
-        animation_names_ui.ASSET_ASSISTANT_PT_animation_names.draw(
-            type("ClipLibraryProxy", (), {"layout": clip_box})(), context
-        )
+        workflow_ui.draw_clip_library(panel.layout, context, animation_names_ui)
     if animation_adoption_ui is not None:
-        from .animation_file_ui import draw_file_import
-        draw_file_import(panel.layout, context)
-        panel.layout.separator()
-        _draw_animation_adoption(panel.layout.box(), root)
+        workflow_ui.draw_animation_import(panel.layout, context, root, _draw_animation_adoption)
 
 
 def install(presentation_registry, asset_identity_ui):
