@@ -51,6 +51,14 @@ def _draw_normalized_summary(asset_identity_ui, layout, context):
     return logical_root
 
 
+def _draw_animation_adoption(box, target):
+    """Imported rigs may be nested below the selected asset."""
+    from .workflow_ui import draw_adoption_controls
+
+    rigs = asset_rigs(target) if target is not None else ()
+    draw_adoption_controls(box, len(rigs) == 1)
+
+
 def _decorate_asset_summary(asset_identity_ui):
     def decorate(next_renderer, layout, context):
         settings = getattr(context.scene, "humanoid_settings", None)
@@ -78,7 +86,7 @@ def _decorate_animate(next_renderer, panel, context, ui_module, animation_names_
     if has_single_rig:
         workflow_ui.draw_clip_library(panel.layout, context, animation_names_ui)
     if animation_adoption_ui is not None:
-        workflow_ui.draw_animation_import(panel.layout, context, has_single_rig=has_single_rig)
+        workflow_ui.draw_animation_import(panel.layout, context, root, _draw_animation_adoption)
 
 
 def install(presentation_registry, asset_identity_ui):

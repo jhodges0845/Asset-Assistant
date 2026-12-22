@@ -74,13 +74,21 @@ def draw_clip_library(layout, context, animation_names_ui):
     animation_names_ui.ASSET_ASSISTANT_PT_animation_names.draw(SimpleNamespace(layout=box), context)
 
 
-def draw_animation_import(layout, context, *, has_single_rig):
-    """Each caller resolves its own rig hierarchy before drawing shared controls."""
+def draw_animation_import(layout, context, target, draw_adoption):
+    """Draw file import followed by the workspace-specific adoption controls."""
     from .animation_file_ui import draw_file_import
 
     draw_file_import(layout, context)
     layout.separator()
-    box = layout.box()
+    draw_adoption(layout.box(), target)
+
+
+def _draw_animation_adoption(box, target):
+    has_single_rig = target is not None and sum(obj.type == "ARMATURE" for obj in target.children) == 1
+    draw_adoption_controls(box, has_single_rig)
+
+
+def draw_adoption_controls(box, has_single_rig):
     box.label(text="Bring Your Own Animation", icon="IMPORT")
     row = box.row()
     row.enabled = has_single_rig
@@ -195,8 +203,7 @@ def _draw_animate(panel, context, ui, animation_names_ui, animation_adoption_ui)
     if target is not None:
         draw_clip_library(panel.layout, context, animation_names_ui)
     if animation_adoption_ui is not None:
-        has_single_rig = target is not None and sum(obj.type == "ARMATURE" for obj in target.children) == 1
-        draw_animation_import(panel.layout, context, has_single_rig=has_single_rig)
+        draw_animation_import(panel.layout, context, target, _draw_animation_adoption)
 
 
 def _draw_components(panel, context, component_adoption_ui, hair_component_ui, clothing_component_ui, self_rigged_accessory):
