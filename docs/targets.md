@@ -1,8 +1,8 @@
 # Export files from Blender
 
-No console commands are needed. In **Export** in the 3D Viewport sidebar (N), choose the model and its destination. Export Asset opens Blender's standard file browser when the latest explicit validation snapshot has no unresolved errors or warnings. Detailed results and Add Missing Materials live in the Validation sidebar tab. Export shows only a compact readiness indicator, export controls and the last saved path.
-
-Panel headers show an attention icon for unresolved problems or a checkmark when the applicable checks pass. Rigging and Animations show problems relevant to their stage; Validation and Export summarize target requirements. Redraw-time status uses the cached validation snapshot so opening or redrawing the UI does not repeatedly rescan expensive geometry/animation state. Export execution still performs a fresh validation preflight before writing any file.
+In the **Asset Assistant** sidebar, open **Export**. Select the asset and
+destination, then use **Run Validation**. The report shows the results of the
+last explicit check. Export runs a fresh preflight before writing the file.
 
 | Destination | Output | Included |
 | --- | --- | --- |
@@ -15,8 +15,8 @@ Panel headers show an attention icon for unresolved problems or a checkmark when
 
 1. Build the current add-on with `python -m scripts.build_blender_addon`, install `dist/asset_assistant.zip`, and restart Blender if an older build was loaded.
 2. Generate or choose the model. Add only the rigging/animation stages supported by that provider and asset use.
-3. Open Export and choose the destination. For game assets, open Validation and click **Add Missing Materials** or assign your own. The helper adds neutral Principled materials only to missing assignments and supports Undo; it does not replace existing art.
-4. Run **Validation** explicitly after target or asset changes. Resolve reported errors/warnings. Missing textures need actual image data; textured models need UVs. Generated Human textures are packed for self-contained export. Procedural shader/mapping graphs may still require baking for portable target use.
+3. In **Export**, choose the destination. For game assets, use **Add Missing Materials** or assign your own. The helper fills empty assignments and preserves existing materials.
+4. Click **Run Validation** after changing the asset or destination. Resolve warnings and errors. Textured models need UVs and image data. Procedural shaders may need baking.
 5. When **Export Asset** enables, click it, choose an existing directory and filename, then confirm. Export performs another fresh preflight after the file browser closes before writing.
 6. Import through the destination application's normal UI. There is no custom destination connector to install.
 

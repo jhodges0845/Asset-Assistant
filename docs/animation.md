@@ -4,7 +4,9 @@ Asset Assistant keeps animation intent host-independent. Providers return immuta
 
 ## Clip selection
 
-The Animate workspace exposes a clip selector. Supported providers can generate separate editable Blender actions according to their declared capabilities. Human and Quadruped currently expose Idle/Walk/Run; Avian exposes Idle/Flight. A generated clip is created once; selecting it again activates the existing action instead of rebuilding or overwriting its keys. This lets an artist keep edits to one generated clip while switching to another.
+In **Animate**, choose Idle, Walk or Run for Human and Quadruped. Avian
+offers Idle, Walk and Flight. Selecting a previously generated clip reactivates
+its editable action and preserves its keys.
 
 Only one action is active on the rig at a time for editing and preview. Inactive generated actions remain saved with the Blender file through fake users. Export is different: engine adapters can package the generated clip library without permanently changing the `.blend` file. Temporary export state is always restored after writing.
 
@@ -30,23 +32,25 @@ Quadruped exposes Idle, Walk, and Run through provider-specific four-legged gait
 
 ## Avian locomotion
 
-Avian exposes Idle and Flight. Flight is a closed in-place wingbeat cycle with symmetric upper-wing drive, lower-wing follow-through, subtle spine/neck motion, and tail stabilization. Those motion rules live in the Avian provider rather than shared Blender code.
+Avian Walk keeps the wings folded. Flight is a separate in-place wingbeat
+cycle with symmetric upper-wing drive, lower-wing follow-through, spine and
+neck motion, and tail stabilization. It does not include takeoff or landing.
 
-The shared locomotion path supports a provider-defined artist-facing clip name. `Walk` remains the default for existing locomotion providers; Avian declares `Flight`. Blender therefore creates and exports an actual `Flight` action rather than hiding Avian motion behind a Walk label. Automated Blender coverage verifies that Idle and Flight coexist as separate actions and that non-Avian providers do not accidentally gain Flight support.
+The [Avian provider](https://github.com/jhodges0845/Asset-Assistant/blob/main/object_core/providers/avian.py)
+implements Walk through `locomotion()` and Flight through `flight()`. The
+Blender adapter creates a separate action for each clip.
 
 ## Export behavior
 
 Animated engine export treats Asset Assistant-generated actions as a clip library, but packaging is destination-specific.
 
-Godot GLB/glTF exports all generated clips in one file. Current Blender uses Actions mode while older Blender relies on the temporary one-strip-per-action NLA organization. Unity FBX also keeps the generated clips together in one FBX as separate animation stacks; `bake_anim_use_all_actions` remains disabled so unrelated compatible actions are not broadcast into the export.
+Godot GLB/glTF exports the generated clip library through Actions mode. Unity FBX also keeps the generated clips together in one FBX as separate animation stacks; `bake_anim_use_all_actions` remains disabled so unrelated compatible actions are not broadcast into the export.
 
 Unreal uses a different packaging strategy because its skeletal-animation import workflow is more reliable with one animation per FBX. Choosing an Unreal output such as `Human_Unreal.fbx` creates the main skeletal mesh/skeleton/material FBX plus adjacent clip files such as `Human_Unreal_Idle.fbx`, `Human_Unreal_Walk.fbx`, and `Human_Unreal_Run.fbx` when those generated clips exist. The same naming logic applies to provider-specific clips such as Avian `Flight`.
 
 For Unreal 5.8 Interchange compatibility, each animation sidecar retains the recognizable skinned mesh + armature hierarchy while activating exactly one generated action. Texture embedding is disabled for the sidecars. In Unreal, import the main FBX first, then import each sidecar with **Import Only Animations** against the skeleton created by the model import. That destination workflow creates the animation sequences without duplicating the render asset, while giving Interchange enough hierarchy to classify the FBX correctly. Unity's working multi-clip FBX behavior is intentionally unchanged.
 
 All temporary selection, active-action, playback-range, and export state is restored after export. Existing artist NLA tracks and drivers remain preservation boundaries rather than being silently reorganized.
-
-Representative automated Avian export coverage checks that Godot GLB contains the skinned mesh plus Idle/Flight animations and that Unity FBX contains Avian skinning data plus both clip names. These checks prove file packaging, not full destination playback certification.
 
 ## Preservation and validation
 

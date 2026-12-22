@@ -2,6 +2,7 @@
 """Present Asset Assistant as one compact Blender sidebar workspace."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import workspace_panel_host
 
@@ -66,19 +67,30 @@ def _draw_component_actions(box, target, hair_component_ui, clothing_component_u
     imported.label(text="Existing materials remain artist-owned.")
 
 
-def _draw_animation_adoption(box, target):
+def draw_clip_library(layout, context, animation_names_ui):
+    layout.separator()
+    box = layout.box()
+    box.label(text="CLIP LIBRARY", icon="ACTION")
+    animation_names_ui.ASSET_ASSISTANT_PT_animation_names.draw(SimpleNamespace(layout=box), context)
+
+
+def draw_animation_import(layout, context, *, has_single_rig):
+    """Each caller resolves its own rig hierarchy before drawing shared controls."""
+    from .animation_file_ui import draw_file_import
+
+    draw_file_import(layout, context)
+    layout.separator()
+    box = layout.box()
     box.label(text="Bring Your Own Animation", icon="IMPORT")
-    row = box.row(); row.enabled = target is not None and sum(obj.type == "ARMATURE" for obj in target.children) == 1
+    row = box.row()
+    row.enabled = has_single_rig
     row.scale_y = 1.15
     row.operator("asset_assistant.adopt_animation_action", text="Adopt Existing Action", icon="ACTION")
     box.label(text="Keeps artist curves, NLA and drivers intact.")
 
 
 def _stage_proxy(panel, stage):
-    proxy = type("AssetAssistantStageProxy", (), {})()
-    proxy.layout = panel.layout
-    proxy.stage = stage
-    return proxy
+    return SimpleNamespace(layout=panel.layout, stage=stage)
 
 
 def _draw_artist_modify(panel, context, ui, modify_ui):
@@ -181,13 +193,10 @@ def _draw_animate(panel, context, ui, animation_names_ui, animation_adoption_ui)
     ui._WorkflowPanel.draw(_stage_proxy(panel, "ANIMATION"), context)
     target = getattr(context.scene.humanoid_settings, "target", None)
     if target is not None:
-        panel.layout.separator()
-        clip_box = panel.layout.box(); clip_box.label(text="CLIP LIBRARY", icon="ACTION")
-        animation_names_ui.ASSET_ASSISTANT_PT_animation_names.draw(type("ClipLibraryProxy", (), {"layout": clip_box})(), context)
+        draw_clip_library(panel.layout, context, animation_names_ui)
     if animation_adoption_ui is not None:
-        from .animation_file_ui import draw_file_import
-        draw_file_import(panel.layout, context)
-        panel.layout.separator(); _draw_animation_adoption(panel.layout.box(), target)
+        has_single_rig = target is not None and sum(obj.type == "ARMATURE" for obj in target.children) == 1
+        draw_animation_import(panel.layout, context, has_single_rig=has_single_rig)
 
 
 def _draw_components(panel, context, component_adoption_ui, hair_component_ui, clothing_component_ui, self_rigged_accessory):
@@ -198,41 +207,77 @@ def _draw_components(panel, context, component_adoption_ui, hair_component_ui, c
     _draw_component_actions(layout, target, hair_component_ui, clothing_component_ui, self_rigged_accessory)
 
 
-def _draw_export(panel, context, ui, working_asset_ui):
-    layout = panel.layout; settings = context.scene.humanoid_settings
-    _section_header(layout, "EXPORT", "Check readiness, save and export", "EXPORT")
-    target_box = layout.box(); target_box.prop(settings, "target", text="Asset")
-    target = getattr(settings, "target", None)
-    if target is None:
-        layout.label(text="Create or choose an asset first.", icon="INFO"); return
-    setup = layout.box(); setup.label(text="DESTINATION", icon="EXPORT"); setup.prop(settings, "output_target")
-    if settings.output_target == "CURA": setup.label(text="STL · current pose · millimetres · one solid")
+def _draw_destination(layout, settings):
+    setup = layout.box()
+    setup.label(text="DESTINATION", icon="EXPORT")
+    setup.prop(settings, "output_target")
+    if settings.output_target == "CURA":
+        setup.label(text="STL · current pose · millimetres · one solid")
     else:
-        setup.prop(settings, "asset_use"); setup.prop(settings, "require_textures")
-    validation = layout.box(); validation.label(text="LAST VALIDATION", icon="CHECKMARK")
-    if settings.output_target != "CURA": validation.operator("humanoid.prepare_materials", text="Add Missing Materials", icon="MATERIAL")
-    action = validation.row(); action.scale_y = 1.2; action.operator("humanoid.validate_character", text="Run Validation", icon="CHECKMARK")
+        setup.prop(settings, "asset_use")
+        setup.prop(settings, "require_textures")
+
+
+def _draw_validation(layout, context, ui, settings):
+    """Show the last report and return the readiness used by the export button."""
+    is_cura = settings.output_target == "CURA"
+    validation = layout.box()
+    validation.label(text="LAST VALIDATION", icon="CHECKMARK")
+    if not is_cura:
+        validation.operator("humanoid.prepare_materials", text="Add Missing Materials", icon="MATERIAL")
+    action = validation.row()
+    action.scale_y = 1.2
+    action.operator("humanoid.validate_character", text="Run Validation", icon="CHECKMARK")
+
     snapshot = settings.validation_results
     if snapshot:
-        errors = sum(row.status == "ERROR" for row in snapshot); warnings = sum(row.status == "WARN" for row in snapshot); passes = sum(row.status == "PASS" for row in snapshot)
-        validation.label(text=f"{errors} errors  ·  {warnings} warnings  ·  {passes} passed", icon="CHECKMARK" if errors == 0 else "ERROR")
-    else: validation.label(text="Validate after changing the asset or destination.", icon="INFO")
-    readiness_rows = snapshot if settings.output_target == "CURA" else ui._export_issues(context)
-    ready = ui.is_ready(readiness_rows)
-    if snapshot and settings.output_target != "CURA" and ready != ui.is_ready(snapshot):
+        errors = sum(row.status == "ERROR" for row in snapshot)
+        warnings = sum(row.status == "WARN" for row in snapshot)
+        passes = sum(row.status == "PASS" for row in snapshot)
+        validation.label(
+            text=f"{errors} errors  ·  {warnings} warnings  ·  {passes} passed",
+            icon="CHECKMARK" if errors == 0 else "ERROR",
+        )
+    else:
+        validation.label(text="Validate after changing the asset or destination.", icon="INFO")
+
+    if is_cura:
+        return ui.is_ready(snapshot)
+    ready = ui.is_ready(ui._export_issues(context))
+    if snapshot and ready != ui.is_ready(snapshot):
         validation.label(text="Asset readiness changed. Run Validation again.", icon="INFO")
-    confidence = layout.box(); confidence.label(text="READY TO EXPORT" if ready else "NOT READY YET", icon="CHECKMARK" if ready else "ERROR")
-    export_row = confidence.row(); export_row.scale_y = 1.6; export_row.enabled = ready
+    return ready
+
+
+def _draw_export(panel, context, ui, working_asset_ui):
+    layout = panel.layout
+    settings = context.scene.humanoid_settings
+    _section_header(layout, "EXPORT", "Check readiness, save and export", "EXPORT")
+    layout.box().prop(settings, "target", text="Asset")
+    if getattr(settings, "target", None) is None:
+        layout.label(text="Create or choose an asset first.", icon="INFO")
+        return
+
+    _draw_destination(layout, settings)
+    ready = _draw_validation(layout, context, ui, settings)
+    confidence = layout.box()
+    confidence.label(text="READY TO EXPORT" if ready else "NOT READY YET", icon="CHECKMARK" if ready else "ERROR")
+    export_row = confidence.row()
+    export_row.scale_y = 1.6
+    export_row.enabled = ready
     export_row.operator("humanoid.export_asset", text="Export Asset", icon="EXPORT")
-    if not ready: confidence.label(text="Run validation and resolve issues below.", icon="INFO")
-    if settings.last_export: confidence.label(text="Saved: " + settings.last_export, icon="CHECKMARK")
+    if not ready:
+        confidence.label(text="Run validation and resolve issues below.", icon="INFO")
+    if settings.last_export:
+        confidence.label(text="Saved: " + settings.last_export, icon="CHECKMARK")
     if working_asset_ui is not None:
-        checkpoint = layout.box(); checkpoint.label(text="EDITABLE WORKING STATE", icon="FILE_BLEND")
+        checkpoint = layout.box()
+        checkpoint.label(text="EDITABLE WORKING STATE", icon="FILE_BLEND")
         checkpoint.operator("asset_assistant.save_editable_checkpoint", text="Validate + Save Checkpoint", icon="FILE_TICK")
-    if snapshot:
+    if settings.validation_results:
         details = layout.box()
         details.label(text="VALIDATION DETAILS", icon="INFO")
-        ui._draw_validation_results(details, snapshot, max(24, int(context.region.width / 7) - 6))
+        ui._draw_validation_results(details, settings.validation_results, max(24, int(context.region.width / 7) - 6))
 
 
 def _draw_workspace_nav(layout, settings):

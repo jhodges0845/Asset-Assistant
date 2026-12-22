@@ -42,11 +42,8 @@ and saved workflows. Existing `humanoid.*` operator IDs and saved
 `scene.humanoid_settings` data are also retained. Existing generated models are
 preserved and older generator metadata remains recognized.
 
-The 3D Viewport sidebar has separate Generator, Rigging, Animations, Validation,
-and Export tabs. See [file export instructions](targets.md) for Godot, Cura, Unity
-and Unreal. Humanoid is joined by Box in Object Type; Box has dimension controls
-and uses static validation. The Animations tab can generate a looping idle on a
-fresh rig; see [animation instructions](animation.md).
+Use the [workspace guide](workflow.md) for Create, Animate, Components and
+Export. The [animation guide](animation.md) covers clip selection and playback.
 
 ## Build
 
@@ -106,8 +103,6 @@ After building, run the isolated package check in a separate Blender process:
 & 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' --background --factory-startup --python-exit-code 1 --python scripts/test_blender_package.py
 ```
 
-This extracts `dist/asset_assistant.zip` into a temporary folder, removes checkout
-import access, registers the bundled add-on, verifies its **Asset Assistant**
-identity, and generates test assets. It saves `artifacts/blockout-preview.blend`
-and `artifacts/blockout-preview.png` for visual review. These generated files are
-ignored by Git.
+This check extracts the ZIP into a temporary folder and loads the bundled
+add-on in isolation. It exercises generation, rigging, animation, validation
+and export. Look for `PACKAGED_ADDON_OK` in the Blender console.
