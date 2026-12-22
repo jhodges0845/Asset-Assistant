@@ -2,6 +2,7 @@
 """Undoable, conservative material preparation for generated assets."""
 
 from .targets import asset_objects
+from .validation import active_material_tree
 
 
 _GENERATED_TEXTURE_MARKER = 'asset_assistant_generated_texture'
@@ -12,7 +13,8 @@ def _principled_material(name, base_color, metallic, roughness, base_color_textu
     import bpy
 
     material = bpy.data.materials.new(name)
-    material.use_nodes = True
+    if material.node_tree is None:  # Blender 4.x creates the graph on first enable.
+        material.use_nodes = True
     shader = material.node_tree.nodes.get('Principled BSDF')
     shader.inputs['Base Color'].default_value = base_color
     shader.inputs['Metallic'].default_value = metallic
@@ -125,10 +127,13 @@ def material_issues(objects, *, allow_vertex_colors=False):
     for obj in objects:
         for slot in obj.material_slots:
             material = slot.material
-            if material is None or (material.as_pointer() in seen and not allow_vertex_colors) or not material.use_nodes:
+            if material is None or (material.as_pointer() in seen and not allow_vertex_colors):
+                continue
+            tree = active_material_tree(material)
+            if tree is None:
                 continue
             seen.add(material.as_pointer())
-            outputs = [node for node in material.node_tree.nodes
+            outputs = [node for node in tree.nodes
                        if node.type == 'OUTPUT_MATERIAL' and node.is_active_output]
             surface = outputs[0].inputs['Surface'] if outputs else None
             shader = surface.links[0].from_node if surface and surface.is_linked else None

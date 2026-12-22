@@ -3,6 +3,7 @@
 
 from dataclasses import replace
 import unittest
+import warnings
 from unittest.mock import patch
 
 try:
@@ -101,6 +102,50 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(broken.missing_images)
         self.assertEqual(broken, inspect_character(self.root))
         self.assertEqual(texture.image, missing)
+
+    def test_material_buttons_validate_only_active_artist_graphs(self):
+        import humanoid_blender
+
+        artist = bpy.data.materials.new("Artist texture")
+        if artist.node_tree is None:  # On 4.x, opt this artist material into nodes.
+            artist.use_nodes = True
+        tree = artist.node_tree
+        image_node = tree.nodes.new("ShaderNodeTexImage")
+        tree.links.new(image_node.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
+        mesh = next(obj for obj in self.root.children if obj.type == "MESH")
+        mesh.data.materials.append(artist)
+
+        humanoid_blender.register()
+        try:
+            settings = self.scene.humanoid_settings
+            settings.target = self.root
+            settings.output_target = "UNITY"
+            settings.asset_use = "STATIC"
+
+            def missing_artist_image():
+                self.assertEqual(bpy.ops.humanoid.validate_character(), {"FINISHED"})
+                return any(row.code == "textures" and row.status == "ERROR"
+                           and artist.name in row.message for row in settings.validation_results)
+
+            with warnings.catch_warnings():
+                warnings.filterwarnings("error", message=r".*Material[.]use_nodes.*",
+                                        category=DeprecationWarning)
+                self.assertEqual(bpy.ops.humanoid.prepare_materials(), {"FINISHED"})
+                self.assertTrue(missing_artist_image())
+                if bpy.app.version < (5, 0, 0):
+                    artist.use_nodes = False
+                    self.assertIsNotNone(artist.node_tree)
+                    self.assertFalse(missing_artist_image())
+                    self.assertFalse(artist.use_nodes)
+                    artist.use_nodes = True
+                    self.assertTrue(missing_artist_image())
+
+            self.assertEqual(mesh.material_slots[0].material, artist)
+            self.assertEqual(image_node.outputs["Color"].links[0].to_socket,
+                             tree.nodes["Principled BSDF"].inputs["Base Color"])
+            self.assertIsNone(image_node.image)
+        finally:
+            humanoid_blender.unregister()
 
     def test_pose_button_and_animated_validation_requirement(self):
         import humanoid_blender

@@ -346,14 +346,14 @@ class FBXAdapter(BlenderOutputAdapter):
                     bake_anim_simplify_factor=0.0, path_mode='COPY', embed_textures=True)
 
     def _texture_images(self, root):
-        from .validation import _image_nodes
+        from .validation import _image_nodes, active_material_tree
         seen = set()
         for obj in asset_objects(root):
             for slot in obj.material_slots:
                 material = slot.material
                 if material is None:
                     continue
-                for node in _image_nodes(material.node_tree if material.use_nodes else None):
+                for node in _image_nodes(active_material_tree(material)):
                     image = node.image
                     if image is None or image.as_pointer() in seen:
                         continue

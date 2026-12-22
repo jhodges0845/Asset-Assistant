@@ -8,6 +8,17 @@ from pathlib import Path
 from .core import AssetSnapshot
 
 
+def active_material_tree(material):
+    """Inspect active shading only, without enabling an artist's dormant graph."""
+    import bpy
+
+    # Blender 5 always shades with nodes. In 4.x disabling nodes keeps the
+    # artist's tree attached to the material but makes its contents inactive.
+    if bpy.app.version < (5, 0, 0) and not material.use_nodes:
+        return None
+    return material.node_tree
+
+
 def _image_nodes(tree, seen=None):
     seen = set() if seen is None else seen
     if tree is None or tree.as_pointer() in seen:
@@ -104,7 +115,7 @@ def inspect_objects(objects, *, require_manifold_geometry=True):
             if animation.action and animation.action_influence <= 0:
                 animation_errors.append(obj.name + ': active action influence is zero.')
     for material in materials.values():
-        for node in _image_nodes(material.node_tree if material.use_nodes else None):
+        for node in _image_nodes(active_material_tree(material)):
             if node.image is None:
                 missing_images.append(material.name + ": connected image node has no image.")
             else:
