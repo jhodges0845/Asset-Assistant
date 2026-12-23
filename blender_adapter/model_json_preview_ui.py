@@ -35,6 +35,36 @@ def _match_avian_shading(root, preview):
     target.update()
 
 
+def _match_human_shading(root, preview):
+    # Semantic apply edits the original coordinates in place. Copy the same
+    # mesh before moving preview coordinates, so custom corner normals (and
+    # legacy flat/artist shading) deform just as they will on Apply.
+    def body(asset):
+        return next((obj for obj in asset.children
+                     if obj.type == "MESH" and obj.get("part_name") == "human"), None)
+
+    source, target = body(root), body(preview)
+    if source is None or target is None:
+        return
+    original, generated = source.data, target.data
+    if (len(original.vertices) != len(generated.vertices)
+            or len(original.polygons) != len(generated.polygons)
+            or any(tuple(a.vertices) != tuple(b.vertices)
+                   for a, b in zip(original.polygons, generated.polygons))):
+        return
+    staged = original.copy()
+    try:
+        for vertex, coordinate in zip(staged.vertices, generated.vertices):
+            vertex.co = coordinate.co
+        staged.update()
+        target.data = staged
+    except Exception:
+        bpy.data.meshes.remove(staged)
+        raise
+    if generated.users == 0:
+        bpy.data.meshes.remove(generated)
+
+
 def _walk(root):
     yield root
     for child in root.children_recursive:
@@ -125,6 +155,8 @@ def _build_preview(context, root, request):
     )
     if snapshot.provider_key == "avian" and not plan.requested_parameter_changes:
         _match_avian_shading(root, preview)
+    elif snapshot.provider_key == "human" and not plan.requested_parameter_changes:
+        _match_human_shading(root, preview)
     preview.matrix_world = root.matrix_world.copy()
     preview[_PREVIEW_MARKER] = True
     preview["object_type"] = snapshot.provider_key
