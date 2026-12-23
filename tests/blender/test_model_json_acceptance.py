@@ -48,6 +48,34 @@ class ModelJSONAcceptanceTests(unittest.TestCase):
         def vertices(asset):
             return tuple(tuple(v.co) for obj in asset.children if obj.type=='MESH' for v in obj.data.vertices)
         original=vertices(root)
+        def shading(asset):
+            data=next(obj.data for obj in asset.children if obj.type=='MESH')
+            return (tuple(p.use_smooth for p in data.polygons),
+                    tuple(tuple(n.vector) for n in data.corner_normals))
+        local_shading = key == 'human' and not combined
+        if local_shading:
+            data=next(obj.data for obj in root.children if obj.type=='MESH')
+            self.assertTrue(data.has_custom_normals)
+            original_shading=shading(root)
+            self.assertGreater(sum(original_shading[0]),0)
+            self.assertLess(sum(original_shading[0]),len(data.polygons)//50)
+            # Compare the actual baseline flat corner normals rather than
+            # analytic polygon normals: Blender quantizes both identically.
+            flat=bpy.data.meshes.new('HumanFlatNormalsReference')
+            try:
+                flat.from_pydata([tuple(v.co) for v in data.vertices], [],
+                                 [tuple(poly.vertices) for poly in data.polygons])
+                flat.update()
+                for poly in data.polygons:
+                    if poly.use_smooth:
+                        self.assertTrue(all(abs(data.vertices[i].co.x)<.04
+                            and data.vertices[i].co.z>1.5 for i in poly.vertices))
+                    else:
+                        for i in poly.loop_indices:
+                            self.assertEqual(tuple(data.corner_normals[i].vector),
+                                             tuple(flat.corner_normals[i].vector))
+            finally:
+                bpy.data.meshes.remove(flat)
         identity=inspect_generated_asset(root).asset_id
         rig=next(obj for obj in root.children if obj.type=='ARMATURE')
         export=Path(self.temp.name)/'context.json'
@@ -69,6 +97,9 @@ class ModelJSONAcceptanceTests(unittest.TestCase):
         preview_vertices=vertices(preview)
         self.assertEqual(vertices(root),original)
         self.assertNotEqual(preview_vertices,original)
+        if local_shading:
+            self.assertEqual(shading(root),original_shading)
+            preview_shading=shading(preview)
         self.assertEqual(bpy.ops.asset_assistant.model_cancel_preview(),{'FINISHED'})
         self.assertEqual(vertices(root),original)
         self.assertFalse(root.hide_get())
@@ -76,6 +107,8 @@ class ModelJSONAcceptanceTests(unittest.TestCase):
         self.assertEqual(bpy.ops.asset_assistant.model_apply_previewed(),{'FINISHED'})
         self.assertNotIn('asset_assistant_model_preview_root',self.scene)
         self.assertEqual(vertices(root),preview_vertices)
+        if local_shading:
+            self.assertEqual(shading(root),preview_shading)
         snapshot=inspect_generated_asset(root)
         self.assertEqual(snapshot.asset_id,identity)
         self.assertTrue(snapshot.owns_geometry)
@@ -128,6 +161,8 @@ class ModelJSONAcceptanceTests(unittest.TestCase):
         self.assertEqual(vertices(root),edited)
         self.assertNotIn('asset_assistant_model_preview_root',self.scene)
 
+
+    def test_human_external_head_edit(self): self.prove('human','head','oval')
 
     def test_human_external_glute_edit(self): self.prove('human','glutes','full')
 

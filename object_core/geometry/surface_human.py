@@ -131,7 +131,12 @@ def generate_surface_human(spec=SurfaceHumanSpec(), *, include_arm_indices=False
                 y-=.0025*_bell(x,0,.01)*_bell(z,1.10,.014)*mask
                 y+=.004*spec.muscle_definition*_bell(z,1.414-abs(x)*.13,.009)*mask
                 if z>1.54:
-                    y+=mask*(.020*_bell(x,0,.010)*_bell(z,1.624,.030)+.019*_bell(x,0,.018)*_bell(z,1.605,.012)
+                    # Broaden the narrow bridge crest only between the inner orbital
+                    # corners. Preserve the peak projection, tip and facial silhouette;
+                    # a compact taper blends into the unchanged sidewalls.
+                    bridge_blend=max(0.,1-(x/.024)**2)**2
+                    bridge=_bell(x,0,.010)+bridge_blend*(exp(-(x/.020)**4)-_bell(x,0,.010))
+                    y+=mask*(.020*bridge*_bell(z,1.624,.030)+.019*_bell(x,0,.018)*_bell(z,1.605,.012)
                         -.010*_bell(abs(x),.030,.018)*_bell(z,1.641,.014)
                         +.004*_bell(abs(x),.032,.023)*_bell(z,1.656,.008)
                         +.006*_bell(abs(x),.046,.016)*_bell(z,1.610,.013)

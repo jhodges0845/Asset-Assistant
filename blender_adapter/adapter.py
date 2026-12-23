@@ -16,6 +16,54 @@ _ASSET_SOURCE = "asset_assistant_source"
 _SMOOTH_ANGLES = {"avian": radians(60)}
 
 
+def _smoothstep(value):
+    t = max(0.0, min(1.0, value))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _blend_human_nose_normals(data):
+    """Soften only the generated nose bridge without changing the flat style.
+
+    The built-in Human has a consistent normalized rest profile. Blend shared
+    vertex normals into face normals near the crest and taper to flat before
+    the sockets, mouth and cheeks. This runs only on newly generated geometry.
+    """
+    if not data.vertices:
+        return
+    low = min(v.co.z for v in data.vertices)
+    height = max(v.co.z for v in data.vertices) - low
+    if height <= 0:
+        return
+    # Coordinates expressed in the canonical 175 cm profile, independent of
+    # scene units and the user's generated Human height.
+    influence = []
+    for v in data.vertices:
+        x, y, z = v.co
+        x = abs(x) * 175 / height
+        z = (z - low) * 175 / height
+        influence.append(
+            _smoothstep((2.5 - x) / 1.3)
+            * _smoothstep((z - 159.6) / 1.4)
+            * _smoothstep((166.0 - z) / 1.7)
+            if y > 0 else 0.0
+        )
+    # Capture geometric normals before enabling smooth faces.
+    vertex_normals = [v.normal.copy() for v in data.vertices]
+    normals = [(0.0, 0.0, 0.0)] * len(data.loops)
+    for poly in data.polygons:
+        if not any(influence[i] for i in poly.vertices):
+            continue
+        poly.use_smooth = True
+        face_normal = poly.normal
+        for loop_index in poly.loop_indices:
+            i = data.loops[loop_index].vertex_index
+            weight = influence[i]
+            normal = face_normal.lerp(vertex_normals[i], weight)
+            normals[loop_index] = tuple(normal.normalized())
+    data.normals_split_custom_set(normals)
+    data.update()
+
+
 def _populate_mesh(data, part, coordinate_scale):
     vertices = [tuple(value * coordinate_scale for value in vertex)
                 for vertex in part.vertices]
@@ -84,6 +132,8 @@ def create_asset(mesh: ObjectMesh, *, name="Asset", scene=None, skeleton=None,
                 data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
                 data.set_sharp_from_angle(angle=angle)
                 data.update()
+            elif part.name == "human":
+                _blend_human_nose_normals(data)
             obj = bpy.data.objects.new(name + "." + part.name, data)
             created_objects.append(obj)
             obj.parent = root
