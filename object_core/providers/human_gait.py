@@ -22,13 +22,30 @@ class HumanContactClip(WalkClip):
 
 def body_crouch(height, strength, running, phase):
     response = min(strength, 1.)
-    return height * response * ((.045 if running else .020) + .008*(.5+.5*cos(4*pi*phase)))
+    oscillation = .5 + .5*cos(4*pi*phase)
+    if running:
+        return height * response * (.045 + .008*oscillation)
+    # Twice per stride: accept weight after contact, then rise over the
+    # supporting leg. The floor-contact solver still owns the feet.
+    half = phase % .5
+    points = ((0., .008), (.12, .012), (.31, .0035), (.5, .008))
+    for (a, lo), (b, hi) in zip(points, points[1:]):
+        if half <= b:
+            u = (half-a)/(b-a)
+            low_walk = lo + (hi-lo)*u*u*(3.-2.*u)
+            break
+    # Preserve reach progressively in exaggerated, long-step tuning.
+    exaggerated = max(0., strength-1.)
+    return height * response * (low_walk + exaggerated*(.020+.008*oscillation-low_walk))
 
 
 def contact_schedule(duration, strength, height, running=False):
+    # Raising the pelvis alone would flatten early swing into a shuffle.
+    # Preserve swing flexion at ordinary strength; keep extended tuning intact.
+    lift = .05 if running else .025 + .018 * (1.-max(0., strength-1.))
     return {side: ContactCycle(duration, height*(.30 if running else .22)*strength,
                               .36 if running else .65,
-                              height*(.05 if running else .025)*min(strength,1.), phase)
+                              height*lift*min(strength,1.), phase)
             for side,phase in (('left',0.),('right',.5))}
 
 
