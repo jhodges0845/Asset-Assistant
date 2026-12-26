@@ -9,7 +9,7 @@ from .base import Parameter
 from .semantic import SemanticTarget
 from .quadruped_semantic import apply_quadruped_semantic_operations
 from .quadruped_animation import generate_quadruped_idle, generate_quadruped_run, generate_quadruped_walk
-from .quadruped_anatomy import CanineRecipe
+from .quadruped_anatomy import CANINE_V16_IDENTITY, resolve_canine_recipe
 from .quadruped_geometry import _build_quadruped_mesh
 from .quadruped_rigging import _build_quadruped_skeleton, generate_quadruped_skin_weights
 
@@ -63,12 +63,11 @@ def _dimensions(parameters, values):
 
 @lru_cache(maxsize=32)
 def _quadruped_construction(recipe_id, recipe_version, parameters):
-    return _build_quadruped_mesh(CanineRecipe().resolve(dict(parameters)))
+    return _build_quadruped_mesh(resolve_canine_recipe(recipe_id, recipe_version).resolve(dict(parameters)))
 
 
-def _construction(dimensions):
-    return _quadruped_construction(CanineRecipe.recipe_id, CanineRecipe.recipe_version,
-                                   tuple(sorted(dimensions.items())))
+def _construction(dimensions, recipe_identity=CANINE_V16_IDENTITY):
+    return _quadruped_construction(*recipe_identity, tuple(sorted(dimensions.items())))
 
 
 def _validate_topology(mesh, base):

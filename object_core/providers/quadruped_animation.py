@@ -51,12 +51,12 @@ def generate_quadruped_idle(duration=4.0, strength=1.0):
 
 def _contact_clip(duration, strength, running, values):
     from .quadruped import QUADRUPED_PARAMETERS
-    from .quadruped_anatomy import CanineRecipe
+    from .quadruped_anatomy import CANINE_V16_IDENTITY
     from .quadruped_gait import generate_contact_clip
     parameters = {p.key: p.default for p in QUADRUPED_PARAMETERS} if values is None else values
     return generate_contact_clip(float(duration), float(strength), running,
                                  tuple(sorted(parameters.items())),
-                                 (CanineRecipe.recipe_id, CanineRecipe.recipe_version))
+                                 CANINE_V16_IDENTITY)
 
 
 def generate_quadruped_walk(duration=1.2, strength=1.0, values=None):
