@@ -6,7 +6,7 @@ import json
 import bpy
 
 from .adapter import create_asset
-from .core import get_provider, request_from_json
+from .core import request_from_json
 
 _PREVIEW_ROOT_KEY = "asset_assistant_model_preview_root"
 _PREVIEW_SOURCE_KEY = "asset_assistant_model_preview_source"
@@ -135,7 +135,8 @@ def _build_preview(context, root, request):
     if not (plan.requested_parameter_changes or plan.requested_semantic_operations or plan.requested_animation_renames):
         raise ValueError("Imported request contains no changes to preview.")
 
-    provider = get_provider(snapshot.provider_key)
+    from .canine_identity import provider_for_asset
+    provider = provider_for_asset(root)
     values = snapshot.parameter_values()
     values.update(dict(plan.requested_parameter_changes))
     mesh = provider.mesh(values)
@@ -160,6 +161,8 @@ def _build_preview(context, root, request):
     preview.matrix_world = root.matrix_world.copy()
     preview[_PREVIEW_MARKER] = True
     preview["object_type"] = snapshot.provider_key
+    from .canine_identity import preserve_recipe_on_staged_asset
+    preserve_recipe_on_staged_asset(root, preview)
     preview["asset_assistant_preview_source_asset_id"] = snapshot.asset_id
     for key, value in values.items():
         preview[key] = value
@@ -186,10 +189,22 @@ class ASSET_ASSISTANT_OT_model_preview_imported(bpy.types.Operator):
         if root is None:
             self.report({"ERROR"}, "Choose a generated Asset Assistant asset first.")
             return {"CANCELLED"}
+        # Validate canine version metadata and the bound request before clearing
+        # any previous preview; other providers keep their existing UI flow.
+        from .canine_identity import asset_recipe_identity
+        try:
+            request = None
+            if asset_recipe_identity(root) is not None:
+                snapshot = modify_ui.inspect_generated_asset(root)
+                request = request_from_json(context.scene[modify_ui._IMPORTED_REQUEST_KEY], snapshot)
+        except (ValueError, TypeError, RuntimeError, AttributeError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         clear_preview(context.scene)
         try:
-            snapshot = modify_ui.inspect_generated_asset(root)
-            request = request_from_json(context.scene[modify_ui._IMPORTED_REQUEST_KEY], snapshot)
+            if request is None:
+                snapshot = modify_ui.inspect_generated_asset(root)
+                request = request_from_json(context.scene[modify_ui._IMPORTED_REQUEST_KEY], snapshot)
             preview, plan = _build_preview(context, root, request)
             _hide_source(context.scene, root)
             context.scene[_PREVIEW_ROOT_KEY] = preview.name
@@ -241,6 +256,16 @@ class ASSET_ASSISTANT_OT_model_apply_previewed(bpy.types.Operator):
         )
 
     def execute(self, context):
+        from . import modify_ui
+        from .canine_identity import asset_recipe_identity
+        try:
+            root = modify_ui._character(context)
+            if asset_recipe_identity(root) is not None:
+                snapshot = modify_ui.inspect_generated_asset(root)
+                request_from_json(context.scene[modify_ui._IMPORTED_REQUEST_KEY], snapshot)
+        except (ValueError, TypeError, RuntimeError, AttributeError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         clear_preview(context.scene)
         result = bpy.ops.asset_assistant.modify_apply_imported()
         if "FINISHED" not in result:

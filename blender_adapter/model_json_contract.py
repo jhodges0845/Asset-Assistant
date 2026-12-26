@@ -3,7 +3,7 @@
 
 import copy
 
-from .core import REQUEST_SCHEMA, get_provider
+from .core import REQUEST_SCHEMA
 
 _REPOSITORY = "https://github.com/jhodges0845/Asset-Assistant"
 _DOC_PATH = "docs/model-json-roundtrip.md"
@@ -229,8 +229,17 @@ def enhance_inspection_document(document, addon_version=(0, 9, 0)):
     payload = copy.deepcopy(document)
     asset = payload.get("asset") or {}
     provider_key = str(asset.get("provider_key") or "")
-    provider = get_provider(provider_key)
+    from .core import effective_recipe_identity, provider_for_recipe
+    identity = effective_recipe_identity(provider_key, asset.get("recipe_identity"))
+    provider = provider_for_recipe(provider_key, identity)
     request_template = payload.get("request_template") or {}
+    if "recipe_identity" in asset and not isinstance(asset["recipe_identity"], str):
+        raise ValueError("Model context has an invalid recipe identity")
+    if "recipe_identity" in request_template:
+        if not isinstance(request_template["recipe_identity"], str):
+            raise ValueError("Model request template has an invalid recipe identity")
+        if effective_recipe_identity(provider_key, request_template["recipe_identity"]) != identity:
+            raise ValueError("Model request template recipe identity does not match its asset")
 
     enriched_targets = _semantic_targets_with_contract(provider, asset.get("semantic_targets") or [])
     asset["semantic_targets"] = enriched_targets
@@ -250,7 +259,7 @@ def enhance_inspection_document(document, addon_version=(0, 9, 0)):
         "goal": "Describe safe, targeted changes to this exact Asset Assistant model without replacing artist work blindly.",
         "output": "Return one JSON object only using the exact request_template schema and asset/provider identity from this file.",
         "rules": [
-            "Do not change asset_id or provider_key.",
+            "Do not change asset_id, provider_key or recipe_identity (when present).",
             "Use only parameter keys listed in parameter_contract.",
             "Use only semantic targets, executable operations, arguments, enum values, and numeric ranges published in semantic_vocabulary.",
             "Do not invent semantic target names, profile names, component ids, animation ids, or unsupported operations.",
@@ -289,6 +298,7 @@ def enhance_inspection_document(document, addon_version=(0, 9, 0)):
         "schema": request_template.get("schema", REQUEST_SCHEMA),
         "asset_id": asset.get("asset_id"),
         "provider_key": provider_key,
+        **({"recipe_identity": identity} if identity is not None else {}),
         "parameter_changes": {"rock_shape": 0.9} if provider_key == "box" else {},
         "animation_export_names": {},
         "semantic_operations": [example_semantic] if example_semantic is not None else [],

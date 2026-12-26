@@ -77,6 +77,8 @@ def _pose_payload(bone):
 
 
 def build_context_payload(root, rig, scene):
+    from .canine_identity import asset_recipe_identity
+    identity = asset_recipe_identity(root)
     fps = scene.render.fps / max(scene.render.fps_base, 0.0001)
     action = _active_action(rig)
     payload = {
@@ -94,6 +96,7 @@ def build_context_payload(root, rig, scene):
         'rig': {
             'name': rig.name,
             'signature': _rig_signature(rig),
+            **({'recipe_identity': identity} if identity is not None else {}),
             'bones': [],
         },
         'scene': {
@@ -149,6 +152,11 @@ def validate_animation_payload(payload, rig):
     if not isinstance(payload, dict) or payload.get('schema') != _ANIMATION_SCHEMA:
         raise ValueError('Expected schema ' + _ANIMATION_SCHEMA + '.')
     target = payload.get('target') or {}
+    from .canine_identity import asset_recipe_identity
+    identity = asset_recipe_identity(rig.parent)
+    if 'recipe_identity' in target and (
+            not isinstance(target['recipe_identity'], str) or target['recipe_identity'] != identity):
+        raise ValueError('Animation JSON recipe identity does not match the generated rig')
     signature = str(target.get('rig_signature') or '')
     if signature and signature != _rig_signature(rig):
         raise ValueError('Animation JSON targets a different rig; retargeting is not performed automatically.')
@@ -198,10 +206,17 @@ def validate_animation_payload(payload, rig):
         'looping': bool(clip.get('looping', False)),
         'keyframes': normalized,
         'notes': str(payload.get('notes') or ''),
+        **({'recipe_identity': identity} if identity is not None else {}),
     }
 
 
 def create_action_from_payload(root, rig, scene, normalized):
+    from .canine_identity import asset_recipe_identity
+    from .core import CANINE_V16_ASSET_IDENTITY
+    identity = asset_recipe_identity(root)
+    if (normalized.get('recipe_identity', CANINE_V16_ASSET_IDENTITY if identity else None)
+            != identity):
+        raise ValueError('Animation JSON recipe identity no longer matches the rig')
     previous_action = _active_action(rig)
     previous_frame = scene.frame_current
     action = bpy.data.actions.new(normalized['name'])

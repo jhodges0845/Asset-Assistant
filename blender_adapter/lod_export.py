@@ -44,6 +44,8 @@ def _member_levels(collection, scene):
         for index, obj in enumerate(objects):
             if obj.data != collection.get('lod_mesh_' + str(index)):
                 raise ValueError('LOD export mesh ownership changed')
+        from .canine_identity import validate_recipe_ancestors
+        validate_recipe_ancestors((source,) + objects + rigs)
         for obj in (source,) + objects:
             if skin:
                 if inspect_skin_lod_source(obj).armature != rig:

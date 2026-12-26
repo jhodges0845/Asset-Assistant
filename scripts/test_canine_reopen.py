@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import blender_adapter
 from blender_adapter.modification import inspect_generated_asset
+from blender_adapter.canine_identity import CANINE_IDENTITY_KEY, asset_recipe_identity
+from object_core.asset_recipe import CANINE_V16_ASSET_IDENTITY
 from object_core.objects import get_provider
 
 blender_adapter.register()
@@ -50,6 +52,22 @@ try:
                 assert any(item.group == group.index and item.weight > 0
                            for vertex in body.data.vertices for item in vertex.groups)
         assert inspect_generated_asset(root).owns_geometry
+        action = rig.animation_data.action
+        for owner in (root, rig, action):
+            assert owner[CANINE_IDENTITY_KEY] == CANINE_V16_ASSET_IDENTITY
+        assert asset_recipe_identity(root) == CANINE_V16_ASSET_IDENTITY
+        # Simulate an entirely unlabelled legacy v16 project, not a mixed schema.
+        for owner in (root, rig, action):
+            del owner[CANINE_IDENTITY_KEY]
+        legacy_path = str(Path(directory) / "legacy-canine.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=legacy_path)
+        bpy.ops.wm.open_mainfile(filepath=legacy_path)
+        legacy_root = bpy.context.scene.humanoid_settings.target
+        legacy_rig = next(obj for obj in legacy_root.children if obj.type == "ARMATURE")
+        assert inspect_generated_asset(legacy_root).recipe_identity == CANINE_V16_ASSET_IDENTITY
+        assert inspect_generated_asset(legacy_root).owns_geometry
+        for owner in (legacy_root, legacy_rig, legacy_rig.animation_data.action):
+            assert CANINE_IDENTITY_KEY not in owner
         print("CANINE_PLUGIN_REOPEN_OK")
 finally:
     blender_adapter.unregister()

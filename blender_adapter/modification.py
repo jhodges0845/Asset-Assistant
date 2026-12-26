@@ -11,7 +11,6 @@ from .core import (
     ModifyAssetSnapshot,
     SemanticOperation,
     canonical_provider_key,
-    get_provider,
 )
 from .workflow import is_generated
 
@@ -207,7 +206,9 @@ def _inspect_generated_asset(root, expected_mesh=None):
     warnings = []
     stored_key = root.get("object_type", "humanoid")
     canonical_key = canonical_provider_key(stored_key)
-    provider = get_provider(canonical_key)
+    from .canine_identity import asset_recipe_identity, provider_for_asset
+    identity = asset_recipe_identity(root)
+    provider = provider_for_asset(root)
     if stored_key != canonical_key:
         warnings.append("Legacy provider key " + str(stored_key) + " resolves to " + canonical_key + ".")
 
@@ -245,6 +246,7 @@ def _inspect_generated_asset(root, expected_mesh=None):
         owns_materials=owns_materials,
         owns_animations=owns_animations,
         warnings=tuple(warnings),
+        recipe_identity=identity,
     )
 
 
@@ -263,6 +265,9 @@ def _check_plan_matches(root, plan):
         raise ValueError("Modification plan no longer matches the selected asset.")
     if snapshot.provider_key != plan.provider_key:
         raise ValueError("Modification plan provider no longer matches the selected asset.")
+    from .core import effective_recipe_identity
+    if effective_recipe_identity(plan.provider_key, plan.recipe_identity) != snapshot.recipe_identity:
+        raise ValueError("Modification plan recipe identity no longer matches the selected asset.")
     return snapshot
 
 
@@ -334,6 +339,8 @@ def _staged_asset(root, provider, values, snapshot):
         materials=materials,
     )
     staged["object_type"] = provider.key
+    from .canine_identity import preserve_recipe_on_staged_asset
+    preserve_recipe_on_staged_asset(root, staged)
     for key, value in values.items():
         staged[key] = value
     return staged, mesh
@@ -376,7 +383,8 @@ def apply_parameter_modification(root, plan):
         if not ownership.get(component, False):
             raise ValueError("Generated " + component + " ownership is ambiguous; nothing was changed.")
 
-    provider = get_provider(snapshot.provider_key)
+    from .canine_identity import provider_for_asset
+    provider = provider_for_asset(root)
     values = snapshot.parameter_values()
     values.update(dict(plan.requested_parameter_changes))
     staged, expected_mesh = _staged_asset(root, provider, values, snapshot)
@@ -506,7 +514,8 @@ def apply_semantic_modification(root, plan):
     if not snapshot.owns_geometry:
         raise ValueError("Generated geometry ownership is ambiguous; nothing was changed.")
 
-    provider = get_provider(snapshot.provider_key)
+    from .canine_identity import provider_for_asset
+    provider = provider_for_asset(root)
     semantic_mesh = getattr(provider, "semantic_mesh", None)
     if not callable(semantic_mesh):
         raise ValueError("Provider does not implement semantic geometry apply.")

@@ -20,6 +20,7 @@ def install(modify_ui):
         if plan.requested_parameter_changes:
             parameter_request = modify_ui.ModificationRequest(
                 parameter_changes=plan.requested_parameter_changes,
+                recipe_identity=plan.recipe_identity,
             )
             parameter_plan = modify_ui.plan_modification(snapshot, parameter_request)
             snapshot = modify_ui.apply_parameter_modification(root, parameter_plan)
@@ -27,6 +28,7 @@ def install(modify_ui):
         if plan.requested_semantic_operations:
             semantic_request = modify_ui.ModificationRequest(
                 semantic_operations=plan.requested_semantic_operations,
+                recipe_identity=plan.recipe_identity,
             )
             semantic_plan = modify_ui.plan_modification(snapshot, semantic_request)
             snapshot = modify_ui.apply_semantic_modification(root, semantic_plan)
@@ -34,6 +36,7 @@ def install(modify_ui):
         if plan.requested_animation_renames:
             rename_request = modify_ui.ModificationRequest(
                 animation_export_names=plan.requested_animation_renames,
+                recipe_identity=plan.recipe_identity,
             )
             rename_plan = modify_ui.plan_modification(snapshot, rename_request)
             snapshot = modify_ui.apply_metadata_modification(root, rename_plan)

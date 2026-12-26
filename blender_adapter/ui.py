@@ -150,6 +150,8 @@ class HUMANOID_OT_generate(bpy.types.Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         root["object_type"] = settings.object_type
+        from .canine_identity import mark_new_canine_asset
+        mark_new_canine_asset(root)
         for key, value in values.items():
             root[key] = value
         root.location = context.scene.cursor.location

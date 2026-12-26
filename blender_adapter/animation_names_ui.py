@@ -11,6 +11,7 @@ from .animation_records import animation_record, has_animation_record
 from .asset_structure import asset_rigs
 from .core import AnimationSource
 from .workflow import find_character, provider_for
+from .canine_identity import asset_recipe_identity
 
 
 def _character(context):
@@ -50,6 +51,7 @@ def _rig(root):
 
 
 def _activate_action(root, action, scene):
+    asset_recipe_identity(root)
     rig = _rig(root)
     rig.animation_data_create()
     rig.animation_data.action = action
@@ -80,6 +82,7 @@ def _stop_playback(context):
 
 
 def _prepare_action_edit(root, action, context):
+    asset_recipe_identity(root)
     _stop_playback(context)
     rig = _activate_action(root, action, context.scene)
     if context.mode != 'OBJECT':
@@ -99,6 +102,7 @@ def _prepare_action_edit(root, action, context):
 def _remove_action(root, action, animation_id=''):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
+    asset_recipe_identity(root)
     if has_animation_record(action):
         record = animation_record(action)
         if animation_id and record.animation_id != animation_id:
@@ -118,6 +122,7 @@ def _remove_action(root, action, animation_id=''):
 def _duplicate_action(root, action, scene):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
+    asset_recipe_identity(root)
     duplicate = action.copy()
     duplicate.name = action.name + ' Copy'
     for key in tuple(duplicate.keys()):
@@ -269,6 +274,7 @@ class ASSET_ASSISTANT_OT_new_animation_clip(bpy.types.Operator):
                 name = self.name.strip()
                 if not name:
                     raise ValueError('Animation name cannot be empty.')
+                asset_recipe_identity(root)
                 action = bpy.data.actions.new(name)
                 _activate_action(root, action, context.scene)
                 register_animation_action(

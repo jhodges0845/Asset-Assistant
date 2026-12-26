@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Operations on existing Asset Assistant assets."""
 
-from .core import canonical_provider_key, get_provider
+from .core import canonical_provider_key
 
 
 _EXTERNAL_ASSET_KEY = "asset_assistant_external_asset"
@@ -44,8 +44,10 @@ def provider_for(root):
         raise ValueError('This imported asset is not tied to a generated provider.')
     stored_key = root.get('object_type', 'humanoid')
     canonical_key = canonical_provider_key(stored_key)
+    from .canine_identity import provider_for_asset
+    provider = provider_for_asset(root)
     _migrate_provider_metadata(root, stored_key, canonical_key)
-    return get_provider(canonical_key)
+    return provider
 
 
 def find_character(obj):
@@ -88,5 +90,8 @@ def add_basic_rig(root, context):
         if len(mesh_objects) != len(mesh.parts):
             raise ValueError("Generated mesh no longer matches the selected provider.")
         weights = provider.skin_weights(mesh, values)
-        return attach_deforming_rig(root, skeleton, weights, scale)
+        from .canine_identity import bind_new_rig_to_recipe
+        rig = attach_deforming_rig(root, skeleton, weights, scale)
+        bind_new_rig_to_recipe(root, rig)
+        return rig
     return attach_rig(root, skeleton, scale)

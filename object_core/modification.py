@@ -6,7 +6,7 @@ from math import isfinite
 from typing import Optional, Tuple
 
 from .components import ComponentRecord, validate_component
-from .objects import get_provider
+from .asset_recipe import effective_recipe_identity, provider_for_recipe
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,7 @@ class AssetSnapshot:
     owns_materials: bool = False
     owns_animations: bool = False
     warnings: Tuple[str, ...] = ()
+    recipe_identity: Optional[str] = None
 
     def parameter_values(self):
         return dict(self.parameters)
@@ -79,6 +80,7 @@ class ModificationRequest:
     animation_export_names: Tuple[Tuple[str, str], ...] = ()
     semantic_operations: Tuple[SemanticOperation, ...] = ()
     component_operations: Tuple[ComponentOperation, ...] = ()
+    recipe_identity: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,7 @@ class ModificationPlan:
     requested_component_operations: Tuple[ComponentOperation, ...]
     rebuild_components: Tuple[str, ...]
     blockers: Tuple[str, ...]
+    recipe_identity: Optional[str] = None
 
     @property
     def safe_to_apply(self):
@@ -230,7 +233,10 @@ def plan_modification(snapshot, request):
     if not isinstance(request, ModificationRequest):
         raise TypeError("request must be a ModificationRequest")
 
-    provider = get_provider(snapshot.provider_key)
+    identity = effective_recipe_identity(snapshot.provider_key, snapshot.recipe_identity)
+    if effective_recipe_identity(snapshot.provider_key, request.recipe_identity) != identity:
+        raise ValueError("Modify request recipe identity no longer matches the selected asset")
+    provider = provider_for_recipe(snapshot.provider_key, identity)
     if snapshot.provider_label != provider.label:
         raise ValueError("Snapshot provider label does not match provider registry")
 
@@ -288,4 +294,5 @@ def plan_modification(snapshot, request):
         requested_component_operations=component_operations,
         rebuild_components=tuple(rebuild),
         blockers=tuple(blockers),
+        recipe_identity=identity,
     )

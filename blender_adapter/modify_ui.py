@@ -115,6 +115,7 @@ def _apply_external_request(context, root, request):
     if plan.requested_parameter_changes:
         parameter_request = ModificationRequest(
             parameter_changes=plan.requested_parameter_changes,
+            recipe_identity=plan.recipe_identity,
         )
         parameter_plan = plan_modification(snapshot, parameter_request)
         snapshot = apply_parameter_modification(root, parameter_plan)
@@ -122,6 +123,7 @@ def _apply_external_request(context, root, request):
     if plan.requested_semantic_operations:
         semantic_request = ModificationRequest(
             semantic_operations=plan.requested_semantic_operations,
+            recipe_identity=plan.recipe_identity,
         )
         semantic_plan = plan_modification(snapshot, semantic_request)
         snapshot = apply_semantic_modification(root, semantic_plan)
@@ -129,6 +131,7 @@ def _apply_external_request(context, root, request):
     if plan.requested_animation_renames:
         rename_request = ModificationRequest(
             animation_export_names=plan.requested_animation_renames,
+            recipe_identity=plan.recipe_identity,
         )
         rename_plan = plan_modification(snapshot, rename_request)
         snapshot = apply_metadata_modification(root, rename_plan)

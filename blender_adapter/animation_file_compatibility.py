@@ -141,6 +141,8 @@ def transfer_animation_file(filepath, root, context, *, expected_sha256, clips, 
     clips maps inspected zero-based clip indexes to user-approved export names.
     No target Action/NLA is assigned. Every copied Action rolls back on failure.
     """
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     from hashlib import sha256
     from pathlib import Path
     from .asset_structure import asset_rigs
