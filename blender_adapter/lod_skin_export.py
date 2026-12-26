@@ -15,6 +15,8 @@ def stage_skin_lod_level(level, scene, *, generated_clips=False):
     """
     if not level.armatures or not level.meshes:
         raise ValueError('Choose a skinned LOD export level')
+    from .canine_identity import validate_recipe_ancestors
+    validate_recipe_ancestors(tuple(level.armatures) + tuple(level.meshes))
     for rig in level.armatures:
         if (rig.constraints or rig.data.animation_data or
                 (rig.animation_data and rig.animation_data.drivers) or

@@ -58,6 +58,12 @@ class ASSET_ASSISTANT_OT_generate_replace_current(bpy.types.Operator):
         previous_name = previous.name if previous is not None else None
         previous_type = previous.get("object_type") if previous is not None else None
 
+        from .canine_identity import asset_recipe_identity
+        try:
+            asset_recipe_identity(previous)
+        except ValueError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         result = bpy.ops.humanoid.generate_blockout()
         if "FINISHED" not in result:
             return {"CANCELLED"}

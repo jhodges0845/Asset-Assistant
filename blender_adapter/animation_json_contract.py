@@ -70,7 +70,7 @@ def enhance_context_payload(payload, addon_version=(0, 9, 0)):
 
     payload["return_schema_example"] = {
         "schema": _ANIMATION_SCHEMA,
-        "target": {"rig_signature": signature},
+        "target": {"rig_signature": signature, **({"recipe_identity": rig["recipe_identity"]} if "recipe_identity" in rig else {})},
         "clip": {
             "name": "Polished Animation",
             "fps": fps,

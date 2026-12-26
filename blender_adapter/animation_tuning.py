@@ -13,7 +13,7 @@ from .animation import (
     validate_clip_destination,
 )
 from .animation_records import animation_record, has_animation_record, inspect_animation_record, persist_animation_record
-from .core import AnimationRecord, AnimationSource
+from .core import AnimationRecord, AnimationSource, effective_recipe_identity
 from .modification import inspect_generated_asset
 from .workflow import provider_for
 
@@ -82,6 +82,7 @@ def animation_inspection_document(root):
         "asset": {
             "asset_id": snapshot.asset_id,
             "provider_key": snapshot.provider_key,
+            **({"recipe_identity": snapshot.recipe_identity} if snapshot.recipe_identity else {}),
             "provider_label": snapshot.provider_label,
         },
         "animations": sorted(animations, key=lambda item: item.get("clip_id", "")),
@@ -89,6 +90,7 @@ def animation_inspection_document(root):
             "schema": REQUEST_SCHEMA,
             "asset_id": snapshot.asset_id,
             "provider_key": snapshot.provider_key,
+            **({"recipe_identity": snapshot.recipe_identity} if snapshot.recipe_identity else {}),
             "operations": [
                 {
                     "animation_id": "copy from one tunable animation above",
@@ -133,6 +135,10 @@ def preview_animation_request(root, document):
         raise ValueError("Animation request targets a different Asset Assistant asset")
     if document.get("provider_key") != snapshot.provider_key:
         raise ValueError("Animation request provider does not match the selected asset")
+    if "recipe_identity" in document and not isinstance(document["recipe_identity"], str):
+        raise ValueError("Animation request has an invalid recipe identity")
+    if effective_recipe_identity(snapshot.provider_key, document.get("recipe_identity")) != snapshot.recipe_identity:
+        raise ValueError("Animation request recipe identity does not match the selected asset")
     operations = document.get("operations", [])
     if not isinstance(operations, list):
         raise TypeError("operations must be a JSON array")

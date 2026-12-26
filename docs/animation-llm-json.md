@@ -56,3 +56,9 @@ A minimal LLM response looks like this:
 Supported per-bone channels are `location`, `scale`, `rotation_quaternion`, `rotation_euler`, and `rotation_axis_angle`. Bone names must match the exported rig exactly. The importer rejects incompatible rig signatures, missing bones, malformed transforms, non-finite values, and extreme values. Asset Assistant does not silently retarget a response to another skeleton.
 
 The exported context includes the rig hierarchy, rest-pose matrices, heads/tails, unit and axis conventions, FPS, and optional sampled key poses from the currently active reference Action. This is intentionally portable JSON rather than a dump of Blender implementation details.
+
+For generated Quadruped assets the context can also include a
+`recipe_identity` in the rig and return target. Preserve that value exactly
+when present. The generated rig's recipe identity and the existing rig
+signature/compatibility checks are separate requirements; matching one does
+not bypass the other. Earlier versionless v16 files remain supported.

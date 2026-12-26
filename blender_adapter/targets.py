@@ -13,6 +13,15 @@ from .validation import inspect_objects
 
 _GENERATED_TEXTURE_MARKER = 'asset_assistant_generated_texture'
 
+def recipe_export_issues(root):
+    from .canine_identity import asset_recipe_identity
+    try:
+        asset_recipe_identity(root)
+    except ValueError as error:
+        return (ValidationIssue('export_recipe_identity', 'ERROR', str(error)),)
+    return ()
+
+
 
 @dataclass(frozen=True)
 class ExportResult:
@@ -206,6 +215,9 @@ class BlenderOutputAdapter:
         return inspect_objects(objects, require_manifold_geometry=self.profile.require_manifold_geometry)
 
     def validate(self, root, context):
+        identity_issues = recipe_export_issues(root)
+        if identity_issues:
+            return identity_issues
         context.view_layer.update()
         objects = asset_objects(root)
         issues = []
@@ -409,6 +421,9 @@ class FBXAdapter(BlenderOutputAdapter):
         return tuple(issues)
 
     def export(self, root, context, filepath):
+        identity_issues = recipe_export_issues(root)
+        if identity_issues:
+            return ExportResult(False, str(filepath), identity_issues)
         from tempfile import TemporaryDirectory
         staged = []
         try:
@@ -520,6 +535,9 @@ class UnrealAdapter(FBXAdapter):
         """Write an Unreal skeletal mesh FBX plus one FBX per generated clip."""
         from .animation import clip_export_name, generated_actions
 
+        identity_issues = recipe_export_issues(root)
+        if identity_issues:
+            return ExportResult(False, str(filepath), identity_issues)
         actions = tuple(sorted(generated_actions(root), key=clip_export_name))
         if self.profile.asset_use != 'ANIMATED' or len(actions) <= 1:
             return super().export(root, context, filepath)

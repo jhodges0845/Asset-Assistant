@@ -64,6 +64,8 @@ def clip_export_name(action):
 
 
 def set_clip_export_name(root, clip_name, export_name):
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     action = generated_action(root, clip_name)
     if action is None:
         raise ValueError('Generate the ' + clip_name + ' clip first.')
@@ -82,6 +84,8 @@ def set_clip_export_name(root, clip_name, export_name):
 
 def activate_generated_action(root, clip_name):
     import bpy
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
 
     rig = _rig(root)
     action = generated_action(root, clip_name)
@@ -110,6 +114,8 @@ def activate_generated_action(root, clip_name):
 
 def validate_clip_destination(root):
     """Share artist-animation blockers between refinement preview and generation."""
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     data = _rig(root).animation_data
     if data and (data.nla_tracks or data.drivers):
         raise ValueError('Existing animation preserved. NLA tracks and drivers require manual preparation.')
@@ -157,6 +163,8 @@ def _add_clip(root, scene, clip, suffix, capability, strength):
         action[_GENERATED_CLIP] = suffix
         action[_EXPORT_NAME] = suffix
         action[_STRENGTH] = float(strength)
+        from .canine_identity import bind_new_action_to_recipe
+        bind_new_action_to_recipe(root, action)
         modes = {bone.name: bone.rotation_mode for bone in rig.pose.bones}
         had_data = data is not None
         try:

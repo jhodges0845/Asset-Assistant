@@ -74,3 +74,17 @@ The current context may expose semantic target definitions in more than one sect
 `Inspect -> Understand -> Propose -> Preview -> Apply`
 
 The LLM JSON path is an additional artist workflow. It does not replace Blender Edit Mode, Sculpt Mode, rigging, material editing, or other direct artist control.
+
+
+### Generated canine recipe identity
+
+Newly generated Quadruped assets, their generated rigs and their generated
+actions carry the same recipe/rig identity, currently `canine/16/rig-16`.
+The model context, request template and Modify plan identify this version.
+Return the identity unchanged when it is present. Existing versionless canine
+assets and earlier Model Change JSON files retain the established v16 behavior;
+reading them does not add or change scene metadata. An unsupported or mixed
+identity is rejected rather than silently selecting a different recipe.
+An explicit identity does not confer ownership of artist-edited geometry,
+rigs, materials or animations. There is no alternative canine recipe available
+in this release.

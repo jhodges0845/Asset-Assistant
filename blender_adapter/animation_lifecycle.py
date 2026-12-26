@@ -52,6 +52,8 @@ def _assigned_objects(action):
 
 
 def _validate_candidate(root, action, *, imported=False):
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     if action is None:
         raise ValueError("choose a Blender Action first")
     if has_animation_record(action):
@@ -187,6 +189,8 @@ def _require_exclusive_rig_use(root, action):
 def remove_animation(root, animation_id):
     """Delete one managed animation Action from the current Blender working file."""
     import bpy
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     action = action_for_animation_id(root, animation_id)
     if action is None:
         raise ValueError("managed animation was not found")
@@ -204,6 +208,8 @@ def replace_animation_action(root, animation_id, replacement, *, source=Animatio
                              root_motion=RootMotionIntent.NONE, source_reference=None):
     """Replace one managed clip while preserving its stable animation identity."""
     import bpy
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     current = action_for_animation_id(root, animation_id)
     if current is None:
         raise ValueError("managed animation was not found")

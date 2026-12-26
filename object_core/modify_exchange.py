@@ -5,7 +5,7 @@ import json
 
 from .components import component_document, component_from_document
 from .modification import ComponentOperation, ModificationRequest, SemanticOperation
-from .objects import get_provider
+from .asset_recipe import effective_recipe_identity, provider_for_recipe
 
 
 INSPECTION_SCHEMA = "asset-assistant.modify-inspection/v3"
@@ -55,7 +55,8 @@ def animation_snapshot_document(clip):
 
 def inspection_document(snapshot):
     """Return a JSON-serializable inspection document for an Asset Assistant snapshot."""
-    provider = get_provider(snapshot.provider_key)
+    identity = effective_recipe_identity(snapshot.provider_key, snapshot.recipe_identity)
+    provider = provider_for_recipe(snapshot.provider_key, identity)
     executable = set(getattr(provider, "semantic_apply_capabilities", ()))
     targets = [
         {
@@ -72,6 +73,7 @@ def inspection_document(snapshot):
         "asset": {
             "asset_id": snapshot.asset_id,
             "provider_key": snapshot.provider_key,
+            **({"recipe_identity": identity} if identity is not None else {}),
             "provider_label": snapshot.provider_label,
             "parameters": dict(snapshot.parameters),
             "animations": [animation_snapshot_document(clip) for clip in snapshot.animations],
@@ -93,6 +95,7 @@ def inspection_document(snapshot):
             "schema": REQUEST_SCHEMA,
             "asset_id": snapshot.asset_id,
             "provider_key": snapshot.provider_key,
+            **({"recipe_identity": identity} if identity is not None else {}),
             "parameter_changes": {},
             "animation_export_names": {},
             "semantic_operations": [],
@@ -160,6 +163,12 @@ def request_from_document(document, snapshot):
         raise ValueError("Modify request targets a different Asset Assistant asset")
     if document.get("provider_key") != snapshot.provider_key:
         raise ValueError("Modify request provider does not match the selected asset")
+    if "recipe_identity" in document and not isinstance(document["recipe_identity"], str):
+        raise ValueError("Modify request has an invalid recipe identity")
+    identity = effective_recipe_identity(snapshot.provider_key, snapshot.recipe_identity)
+    if effective_recipe_identity(snapshot.provider_key, document.get("recipe_identity")) != identity:
+        raise ValueError("Modify request recipe identity does not match the selected asset")
+
 
     parameter_changes = document.get("parameter_changes", {})
     animation_names = document.get("animation_export_names", {})
@@ -176,6 +185,7 @@ def request_from_document(document, snapshot):
         animation_export_names=tuple(animation_names.items()),
         semantic_operations=semantic,
         component_operations=components,
+        recipe_identity=identity,
     )
 
 

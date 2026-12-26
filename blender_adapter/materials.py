@@ -72,9 +72,9 @@ def apply_generated_materials(root, specs):
 
 
 def _provider_materials(root):
-    from .core import get_provider
+    from .canine_identity import provider_for_asset
 
-    provider = get_provider(root.get('object_type', 'humanoid'))
+    provider = provider_for_asset(root)
     if not getattr(provider, 'supports_materials', False):
         return ()
     try:
@@ -88,6 +88,8 @@ def prepare_materials(root):
     """Fill missing face materials while preserving artist assignments."""
     import bpy
 
+    from .canine_identity import asset_recipe_identity
+    asset_recipe_identity(root)
     meshes = [obj for obj in asset_objects(root) if obj.type == 'MESH']
     missing_by_object = {}
     for obj in meshes:
