@@ -47,7 +47,7 @@ class AvianAnimationTests(unittest.TestCase):
 
     def test_walk_matches_weighted_contact_targets_for_both_shapes_and_strengths(self):
         from object_core.animation.weighted_contact import LimbSurface
-        from object_core.providers.avian_gait import contact_schedule
+        from object_core.providers.avian_gait import contact_schedule, stance_offset
         from scripts.anatomy_baseline import SAMPLES
         provider = get_provider('avian')
         defaults = {p.key:p.default for p in provider.parameters}
@@ -65,30 +65,36 @@ class AvianAnimationTests(unittest.TestCase):
                         continue
                     surface = LimbSurface(mesh,weights,regions[chain.name],
                         tuple(bones[n] for n in chain.bones),-clip.translations[0].keys[0][1][2])
+                    ankle_ahead = bones[chain.bones[-1]].head[1] - bones[chain.bones[0]].head[1]
+                    center = surface.neutral_y + stance_offset(values["body_height_cm"], strength, ankle_ahead)
                     for i in range(128):
                         surface.crouch = -clip.translations[0].keys[i][1][2]
                         target = schedules[chain.name].target(i/128)
                         y,z = surface.measure(tuple(tracks[n].keys[i][1] for n in chain.bones[:2]))
-                        self.assertAlmostEqual(y,surface.neutral_y+target.forward_cm,places=5)
+                        self.assertAlmostEqual(y + clip.translations[0].keys[i][1][1],
+                                               center + target.forward_cm, places=5)
                         self.assertAlmostEqual(z,target.lift_cm+.02,places=5)
 
-    def test_long_low_stride_is_reachable_without_changing_reference_shape_steps(self):
+    def test_step_strength_and_reach_bounds_for_reference_and_extreme_shapes(self):
         from scripts.avian_review_samples import review_values
-        from object_core.providers.avian_gait import contact_schedule
+        from object_core.providers.avian_gait import contact_schedule, requested_stride
         provider = get_provider('avian')
-        for name in ('default','contrasting','long-low'):
+        for name in ('default', 'contrasting', 'long-low', 'tall-narrow'):
             values = review_values(name)
-            for strength in (1.,2.):
-                requested = values['body_height_cm']*.08*strength
-                schedules = contact_schedule(1.2,strength,values['body_height_cm'],provider.skeleton(values))
+            height = values['body_height_cm']
+            skeleton = provider.skeleton(values)
+            strides = []
+            for strength in (.1, 1., 2.):
+                schedules = contact_schedule(1.2, strength, height, skeleton)
                 stride = schedules['leg.left'].stride_cm
-                self.assertGreater(stride,0)
-                self.assertEqual(stride,schedules['leg.right'].stride_cm)
-                if name == 'long-low' and strength == 2.:
-                    self.assertLess(stride,requested)
-                else:
-                    self.assertEqual(stride,requested)
-                self.assertTrue(provider.locomotion(1.2,strength,values=values).tracks)
+                self.assertEqual(stride, schedules['leg.right'].stride_cm)
+                self.assertGreater(stride, 0)
+                self.assertLessEqual(stride, requested_stride(height, strength))
+                strides.append(stride)
+            self.assertGreater(strides[1], 4 * strides[0])
+            self.assertGreater(strides[2], strides[1])
+            if name != 'default':
+                self.assertLess(strides[2], requested_stride(height, 2.))
 
     def test_walk_body_response_is_closed_bounded_and_synchronized_to_support(self):
         from object_core.providers.avian_gait import body_crouch, contact_schedule
@@ -96,7 +102,10 @@ class AvianAnimationTests(unittest.TestCase):
             clip = generate_avian_walk(1.2,strength)
             root = clip.translations[0]
             self.assertEqual(root.keys[0][1],root.keys[-1][1])
-            self.assertTrue(all(offset[:2] == (0.,0.) for _,offset in root.keys))
+            self.assertTrue(all(offset[0] == 0. for _,offset in root.keys))
+            forward = [offset[1] for _,offset in root.keys]
+            self.assertAlmostEqual(max(forward), -min(forward))
+            self.assertGreater(max(forward) - min(forward), .01 * 20 * min(strength,1.))
             depth = [-offset[2] for _,offset in root.keys]
             self.assertGreater(max(depth)-min(depth), .01*20*min(strength,1.))
             self.assertLessEqual(max(depth),.04*20*min(strength,1.))

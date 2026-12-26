@@ -41,7 +41,7 @@ def review_cycle(values, clip='walk', intervals=64, strength=1.0, *, semantic_op
              for name, indices in feet.items()}
     if not all(soles.values()):
         raise ValueError('Review requires neutral sole vertices')
-    from object_core.providers.avian_gait import contact_schedule
+    from object_core.providers.avian_gait import contact_schedule, requested_stride
     from scripts.canine_review_metrics import stance_material_motion
     schedules = contact_schedule(duration, strength, values['body_height_cm'], provider.skeleton(values)) if clip == 'walk' else {}
     from scripts.avian_review_metrics import surface_crossings, crossing_details
@@ -124,8 +124,8 @@ def review_cycle(values, clip='walk', intervals=64, strength=1.0, *, semantic_op
                     schedule, tolerance_cm=.05)
                 summary[name]['schedule'] = dict(touchdown_phase=schedule.touchdown_phase,
                     duty_factor=schedule.duty_factor, stride_cm=schedule.stride_cm,
-                    requested_stride_cm=values['body_height_cm']*.08*strength,
-                    stride_limited=schedule.stride_cm < values['body_height_cm']*.08*strength-1e-9,
+                    requested_stride_cm=requested_stride(values['body_height_cm'], strength),
+                    stride_limited=schedule.stride_cm < requested_stride(values['body_height_cm'], strength)-1e-9,
                     swing_height_cm=schedule.swing_height_cm)
         return dict(clip=clip, parameters=values, recipe_version=anatomy.recipe_version,
                     semantic_operations=[dict(operation=o.operation,target=o.target,

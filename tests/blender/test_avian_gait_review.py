@@ -117,7 +117,10 @@ class AvianGaitReviewTests(unittest.TestCase):
                     self.assertGreater(foot['minimum_z_cm'],.018)
                     self.assertLess(foot['scheduled_stance']['maximum_reference_vertex_displacement_cm'],.002)
                     schedule = foot['schedule']
-                    self.assertEqual(schedule['stride_limited'],name == 'long-low' and strength == 2.)
+                    self.assertEqual(schedule['stride_limited'],
+                                     schedule['stride_cm'] < schedule['requested_stride_cm'] - 1e-9)
+                    if name in ('long-low', 'tall-narrow'):
+                        self.assertTrue(schedule['stride_limited'])
                     self.assertLessEqual(schedule['stride_cm'],schedule['requested_stride_cm'])
 
     def test_crossing_details_preserve_mixed_attachment_ownership(self):
