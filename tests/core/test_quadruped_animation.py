@@ -19,7 +19,7 @@ class QuadrupedAnimationTests(unittest.TestCase):
         self.assertEqual(clip.translations[0].bone, 'root')
         self.assertTrue(all(offset == (0., 0., 0.) for _, offset in clip.translations[0].keys))
         names = {track.bone for track in clip.tracks}
-        self.assertEqual(names, {"spine", "neck", "head", "tail.1", "tail.2", "tail.3"})
+        self.assertEqual(names, {"neck", "head", "tail.1", "tail.2", "tail.3"})
         for track in clip.tracks:
             self.assertAlmostEqual(track.keys[0][0], 0.0)
             self.assertAlmostEqual(track.keys[-1][0], clip.duration)

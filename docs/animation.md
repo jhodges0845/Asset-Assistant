@@ -30,6 +30,13 @@ Generated actions are self-contained poses: each clip owns rotation data for eve
 
 Quadruped exposes Idle, Walk, and Run through provider-specific four-legged gait generation with spine, neck, and tail follow-through. The implementation lives entirely under the canonical Quadruped provider and uses the same generic Blender clip workflow as Human.
 
+New stationary Quadruped Idle actions keep all four paws at their rest contacts
+while the upper chest, head and tail move. The spine stays at rest so it
+does not carry the planted legs with it. Existing clips and artist-authored
+paw lifts are not changed. To
+compare an older asset without overwriting its Idle, generate a fresh animal
+with the same proportions and play its new Idle against the floor grid.
+
 ## Avian locomotion
 
 Avian Walk keeps the wings folded. Flight is a separate in-place wingbeat
