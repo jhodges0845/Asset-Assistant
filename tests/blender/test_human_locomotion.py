@@ -57,6 +57,33 @@ class HumanLocomotionTests(unittest.TestCase):
         self.assertNotEqual(right_start, rig.pose.bones['upper_leg.right'].matrix)
         self.assertTrue(inspect_character(self.root).has_animation)
 
+    def test_walk_rotates_shoulders_opposite_the_landing_leg(self):
+        rig = add_basic_rig(self.root, bpy.context)
+        self.scene.render.fps = 30
+        self.scene.render.fps_base = 1
+        add_locomotion(self.root, self.scene, 1.2, 1.)
+        def shoulder_difference(frame):
+            self.scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            return (rig.pose.bones['upper_arm.left'].head.y -
+                    rig.pose.bones['upper_arm.right'].head.y)
+        # Left leg lands forward first; left shoulder should rotate back.
+        self.assertLess(shoulder_difference(1), -.01)
+        self.assertGreater(shoulder_difference(19), .01)
+        self.assertAlmostEqual(shoulder_difference(1), shoulder_difference(37), places=6)
+
+    def test_run_leans_forward_without_pitching_the_pelvis(self):
+        from blender_adapter.animation import add_run
+        rig = add_basic_rig(self.root, bpy.context)
+        add_run(self.root, self.scene, .72, 1.)
+        self.scene.frame_set(self.scene.frame_start)
+        bpy.context.view_layer.update()
+        torso = rig.pose.bones['torso']
+        # Neutral torso's top is slightly behind the hip. Running places
+        # shoulders in front without rotating the shared planted-foot root.
+        self.assertGreater(torso.tail.y - torso.head.y, .025)
+        self.assertAlmostEqual(rig.pose.bones['root'].rotation_quaternion.angle, 0., places=6)
+
     def test_idle_and_walk_coexist_and_switch_without_overwriting(self):
         rig = add_basic_rig(self.root, bpy.context)
         idle, _ = add_idle(self.root, self.scene)
