@@ -31,7 +31,8 @@ def generate_quadruped_idle(duration=4.0, strength=1.0):
     """Return a subtle closed quadruped idle with breathing, head and tail motion."""
     _validate(duration, strength, 1.0, 20.0)
     tracks = (
-        RotationTrack("spine", (1.0, 0.0, 0.0), _closed_wave(duration, 2.0, strength)),
+        # All four leg chains inherit the spine. Let the neck lift its
+        # weighted upper chest instead of pitching the paws through the floor.
         RotationTrack("neck", (1.0, 0.0, 0.0), _closed_wave(duration, 2.5, strength, phase=pi)),
         RotationTrack("head", (0.0, 0.0, 1.0), _closed_wave(duration, 2.0, strength, phase=pi / 2)),
         RotationTrack("tail.1", (0.0, 0.0, 1.0), _closed_wave(duration, 4.0, strength, phase=pi / 2)),
