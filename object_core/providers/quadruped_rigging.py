@@ -5,12 +5,12 @@ from collections import deque
 from math import sqrt
 
 from ..models import Bone, BoneWeight, Skeleton, SkinWeights
-from .quadruped_anatomy import CanineRecipe
+from .quadruped_anatomy import CANINE_V16_IDENTITY, resolve_canine_recipe
 
 
 def generate_quadruped_skeleton(dimensions):
     """Build a deterministic quadruped skeleton from validated dimensions."""
-    return _build_quadruped_skeleton(CanineRecipe().resolve(dimensions))
+    return _build_quadruped_skeleton(resolve_canine_recipe(*CANINE_V16_IDENTITY).resolve(dimensions))
 
 
 def _build_quadruped_skeleton(anatomy):

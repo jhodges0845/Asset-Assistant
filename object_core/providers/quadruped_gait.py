@@ -78,7 +78,7 @@ def generate_contact_clip(duration, strength, running, parameters, recipe_identi
     from .quadruped import QuadrupedProvider, _construction
     from .quadruped_rigging import _build_quadruped_skeleton, generate_quadruped_skin_weights
     provider = QuadrupedProvider()
-    mesh, anatomy = _construction(provider.dimensions(dict(parameters)))
+    mesh, anatomy = _construction(provider.dimensions(dict(parameters)), recipe_identity)
     if (anatomy.recipe_id, anatomy.recipe_version) != recipe_identity:
         raise ValueError('Contact gait recipe identity does not match the construction')
     skeleton = _build_quadruped_skeleton(anatomy)

@@ -224,3 +224,16 @@ class CanineRecipe:
                 front_forward_scale=.25, toe_indent_scale=.18),
             symmetry=(('leg.front.left', 'leg.front.right'), ('leg.hind.left', 'leg.hind.right'), ('ear.left', 'ear.right')),
         )
+
+
+CANINE_V16_IDENTITY = ('canine', '16')
+
+
+def resolve_canine_recipe(recipe_id, recipe_version):
+    """Resolve an explicitly supported recipe instead of caching a mislabeled mesh."""
+    if (recipe_id, recipe_version) == CANINE_V16_IDENTITY:
+        recipe = CanineRecipe()
+        if (recipe.recipe_id, recipe.recipe_version) != CANINE_V16_IDENTITY:
+            raise ValueError('Registered canine recipe identity does not match v16')
+        return recipe
+    raise ValueError('Unsupported canine recipe: ' + repr((recipe_id, recipe_version)))
