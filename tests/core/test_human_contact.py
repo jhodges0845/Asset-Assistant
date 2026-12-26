@@ -25,3 +25,51 @@ class HumanContactTests(unittest.TestCase):
         clip = get_provider('human').idle(4., 1.)
         self.assertEqual([(t.bone,t.keys) for t in clip.translations],
                          [('root',((0.,(0.,0.,0.)),(4.,(0.,0.,0.))))])
+
+    def test_walk_accepts_weight_then_extends_stance_leg_without_flattening_swing(self):
+        from math import degrees
+        clip = get_provider('human').locomotion(1.2, 1.)
+        for side, offset in (('left', 0.), ('right', .5)):
+            track = next(t for t in clip.tracks if t.bone == 'lower_leg.' + side)
+            bends = {round((t / clip.duration - offset) % 1., 8): -degrees(a)
+                     for t, a in track.keys}
+            contact, loading, stance = (bends[key] for key in (0., .125, .3125))
+            self.assertLess(contact, 18)
+            self.assertLess(stance, 18)
+            self.assertGreater(loading, max(contact, stance) + 5)
+            self.assertGreater(max(v for k, v in bends.items() if .65 < k < 1.), 43)
+
+    def test_maximum_strength_preserves_existing_compression_and_gaits_preserve_run_lift(self):
+        from math import cos, pi
+        from object_core.providers.human_gait import body_crouch
+        for running, strength in ((True, 2.), (False, 2.)):
+            for phase in (0., .12, .25, .31, .5, .81, 1.):
+                expected = 180*min(strength, 1.)*((.045 if running else .020)
+                    + .008*(.5+.5*cos(4*pi*phase)))
+                self.assertAlmostEqual(body_crouch(180, strength, running, phase), expected)
+            schedule = contact_schedule(1., strength, 180, running)['left']
+            self.assertAlmostEqual(schedule.swing_height_cm, 180*(.05 if running else .025)*min(strength, 1.))
+
+    def test_run_loads_after_contact_and_extends_before_liftoff(self):
+        from math import degrees
+        clip = get_provider('human').run(.72, 1.)
+        for side, offset in (('left', 0.), ('right', .5)):
+            track = next(t for t in clip.tracks if t.bone == 'lower_leg.' + side)
+            bends = {round((t / clip.duration - offset) % 1., 8): -degrees(a)
+                     for t, a in track.keys}
+            contact, loading, push = (bends[key] for key in (0., .15625, .36))
+            self.assertLess(contact, 35)
+            self.assertLess(push, 35)
+            self.assertGreater(loading, max(contact, push) + 12)
+            self.assertGreater(max(v for k, v in bends.items() if .36 < k < 1.), 60)
+
+    def test_run_foot_schedule_is_unchanged_at_all_strengths(self):
+        for strength in (.1, 1., 1.4, 2.):
+            schedules = contact_schedule(.72, strength, 180, True)
+            for side, offset in (('left', 0.), ('right', .5)):
+                c = schedules[side]
+                self.assertEqual(c.duration, .72)
+                self.assertEqual(c.duty_factor, .36)
+                self.assertAlmostEqual(c.stride_cm, 180*.30*strength)
+                self.assertAlmostEqual(c.swing_height_cm, 180*.05*min(strength,1.))
+                self.assertEqual(c.touchdown_phase, offset)
