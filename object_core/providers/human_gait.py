@@ -24,7 +24,18 @@ def body_crouch(height, strength, running, phase):
     response = min(strength, 1.)
     oscillation = .5 + .5*cos(4*pi*phase)
     if running:
-        return height * response * (.045 + .008*oscillation)
+        # Running compresses after touchdown and extends again before liftoff.
+        # Flight does not inherit the Walk compression curve or foot targets.
+        half = phase % .5
+        points = ((0., .015), (.16, .044), (.36, .014), (.43, .009), (.5, .015))
+        for (a, lo), (b, hi) in zip(points, points[1:]):
+            if half <= b:
+                u = (half-a)/(b-a)
+                compression = lo + (hi-lo)*u*u*(3.-2.*u)
+                break
+        exaggerated = max(0., strength-1.)
+        old = .045 + .008*oscillation
+        return height * response * (compression + exaggerated*(old-compression))
     # Twice per stride: accept weight after contact, then rise over the
     # supporting leg. The floor-contact solver still owns the feet.
     half = phase % .5
