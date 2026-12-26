@@ -2,7 +2,7 @@
 """Human contact motion solved against the canonical weighted leg surface."""
 from dataclasses import dataclass
 from functools import lru_cache
-from math import ceil, cos, pi
+from math import ceil, cos, pi, radians
 from ..animation.contact import ContactCycle
 from ..animation.idle import IdleClip, RotationTrack, TranslationTrack
 from ..animation.walk import WalkClip, generate_walk
@@ -60,13 +60,39 @@ def contact_schedule(duration, strength, height, running=False):
             for side,phase in (('left',0.),('right',.5))}
 
 
+def upper_body_tracks(duration, strength, running, samples):
+    """Smooth alternating arm motion, with upper-body movement only.
+
+    Root/pelvic rotation remains excluded from the planar contact solver.
+    Positive arm X rotates its downward rest direction forward (+Y);
+    a negative torso X leans its upward rest direction forward.
+    """
+    response = min(strength, 1.)
+    def track(bone, axis, degrees):
+        values = tuple((duration*i/samples, radians(degrees(i/samples)*response))
+                       for i in range(samples))
+        return RotationTrack(bone,axis,values+((duration,values[0][1]),))
+
+    tracks = []
+    for side, sign in (('left', -1.), ('right', 1.)):
+        tracks.append(track('upper_arm.'+side, (1.,0.,0.),
+                            lambda p: sign*(34. if running else 18.)*cos(2*pi*p)))
+        tracks.append(track('forearm.'+side, (1.,0.,0.),
+                            lambda p: (46. if running else 12.)
+                            + sign*(8. if running else 4.)*cos(2*pi*p)))
+    if running:
+        tracks.append(track('torso',(1.,0.,0.),lambda p: -7.-cos(4*pi*p)))
+    else:
+        tracks.append(track('torso',(0.,0.,1.),lambda p: -3.*cos(2*pi*p)))
+    return tracks
+
+
 @lru_cache(maxsize=24)
 def generate_contact_motion(duration, strength, running, parameters, recipe_version):
-    # Existing generators remain the single settings-validation boundary and
-    # supply arm motion. Anatomy-specific contact replaces their leg tracks.
+    # Existing generators remain the single settings-validation boundary.
+    # Anatomy-specific contact replaces their leg tracks.
     generator = generate_run if running else generate_walk
     generator(duration, strength)
-    base = generator(duration, min(strength, 1.))
     from .human import HumanProvider, _human_anatomy
     provider = HumanProvider()
     values = dict(parameters)
@@ -80,10 +106,7 @@ def generate_contact_motion(duration, strength, running, parameters, recipe_vers
     height = values['height_cm']
     schedules = contact_schedule(duration, strength, height, running)
     samples = 128 * ceil(max(1.,strength))
-    tracks = [RotationTrack(t.bone,t.axis,
-                            tuple((time,angle*(.55 if t.bone.startswith('forearm.') else 1.))
-                                  for time,angle in t.keys))
-              for t in base.tracks if 'arm.' in t.bone]
+    tracks = upper_body_tracks(duration, strength, running, samples)
     # Include liftoff explicitly so interpolation never spans a stance/swing boundary.
     phases = sorted({i/samples for i in range(samples)} |
                     {(c.touchdown_phase+c.duty_factor)%1. for c in schedules.values()})
