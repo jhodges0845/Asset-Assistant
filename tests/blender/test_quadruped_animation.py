@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+from math import dist, floor
 import unittest
 
 try:
@@ -37,9 +38,10 @@ class QuadrupedAnimationBlenderTests(unittest.TestCase):
             bpy.data.armatures.remove(data)
         bpy.data.scenes.remove(self.scene)
 
-    def _quadruped(self):
+    def _quadruped(self, overrides=None):
         provider = get_provider("quadruped")
         values = {field.key: field.default for field in provider.parameters}
+        values.update(overrides or {})
         mesh = provider.mesh(values)
         skeleton = provider.skeleton(values)
         weights = provider.skin_weights(mesh, values)
@@ -107,6 +109,52 @@ class QuadrupedAnimationBlenderTests(unittest.TestCase):
         bpy.context.view_layer.update()
         delta = rig.pose.bones['root'].matrix.translation - rig.data.bones['root'].head_local
         self.assertAlmostEqual(delta.z, -55 * .07, places=4)
+
+
+    def test_stationary_idle_plants_material_soles_while_chest_moves(self):
+        from object_core.providers.quadruped import _construction
+        provider = get_provider("quadruped")
+        for overrides, strength in (({}, 1.), (dict(body_length_cm=95, shoulder_height_cm=40), 2.),
+                                    (dict(body_length_cm=25, shoulder_height_cm=15, body_width_cm=55), .1)):
+            with self.subTest(shape=overrides, strength=strength):
+                root = self._quadruped(overrides)
+                values = {p.key: root[p.key] for p in provider.parameters}
+                mesh, anatomy = _construction(provider.dimensions(values))
+                rest = mesh.parts[0].vertices
+                paws = {r.name: [i for i in r.vertex_indices if 0 <= rest[i][2] <= .1]
+                        for r in anatomy.regions if r.name.startswith('leg.')}
+                self.assertEqual(len(paws), 4)
+                self.assertTrue(all(paws.values()))
+                chest = next(r.vertex_indices for r in anatomy.regions if r.name == 'chest')
+                body = next(o for o in root.children if o.type == "MESH")
+                action, _ = add_idle(root, self.scene, 3., strength)
+                start, end = action.frame_range
+                graph = bpy.context.evaluated_depsgraph_get()
+                # Fractions between keys and the duplicated seam, all in world cm.
+                # Tolerate scene/skin float noise, not visible lift or slide.
+                tol = .00001 * values['shoulder_height_cm']
+                breath = 0.
+                for i in range(66):
+                    frame = start + (end - start) * i / 65.
+                    self.scene.frame_set(floor(frame), subframe=frame % 1)
+                    obj = body.evaluated_get(graph)
+                    verts = obj.data.vertices
+
+                    def point(j):
+                        return tuple(100 * x for x in obj.matrix_world @ verts[j].co)
+
+                    for sole in paws.values():
+                        coords = [point(j) for j in sole]
+                        self.assertLess(abs(min(q[2] for q in coords)), tol)
+                        self.assertLess(max(dist(q, rest[j]) for j, q in zip(sole, coords)), tol)
+                    chest_pose = tuple(point(j) for j in chest)
+                    if i == 0:
+                        first = chest_pose
+                    change = max(dist(q, r) for q, r in zip(chest_pose, first))
+                    breath = max(breath, change)
+                    if i == 65:
+                        self.assertLess(change, tol)
+                self.assertGreater(breath, values['shoulder_height_cm'] * strength * .005)
 
 
     def test_older_rig_rejects_forepaw_clip_without_replacing_existing_idle(self):
