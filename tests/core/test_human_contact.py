@@ -73,3 +73,32 @@ class HumanContactTests(unittest.TestCase):
                 self.assertAlmostEqual(c.stride_cm, 180*.30*strength)
                 self.assertAlmostEqual(c.swing_height_cm, 180*.05*min(strength,1.))
                 self.assertEqual(c.touchdown_phase, offset)
+
+    def test_upper_body_motion_is_reciprocal_and_smooth(self):
+        from object_core.providers.human_gait import upper_body_tracks
+        from math import degrees
+        for running in (False, True):
+            tracks = {t.bone: t for t in upper_body_tracks(.72 if running else 1.2,
+                                                           1.,running,128)}
+            left = tracks['upper_arm.left']
+            right = tracks['upper_arm.right']
+            self.assertLess(left.keys[0][1], 0.)
+            self.assertGreater(left.keys[64][1], 0.)
+            self.assertAlmostEqual(left.keys[0][1], -right.keys[0][1])
+            for (lt, la), (rt, ra) in zip(left.keys, right.keys):
+                self.assertEqual(lt, rt)
+                self.assertAlmostEqual(la, -ra)
+            for track in tracks.values():
+                self.assertEqual(track.keys[0][1],track.keys[-1][1])
+                # Finite adjacent sample derivatives at both ends of the cycle.
+                seam_delta = abs(track.keys[1][1] - 2*track.keys[0][1] + track.keys[-2][1])
+                self.assertLess(degrees(seam_delta), .1)
+            for side in ('left','right'):
+                self.assertTrue(all(a > 0 for _,a in tracks['forearm.'+side].keys))
+            torso = tracks['torso']
+            self.assertEqual(torso.axis, (1.,0.,0.) if running else (0.,0.,1.))
+            self.assertLess(torso.keys[0][1], 0)
+            if running:
+                self.assertTrue(all(a < 0 for _,a in torso.keys))
+            else:
+                self.assertGreater(torso.keys[64][1], 0)
