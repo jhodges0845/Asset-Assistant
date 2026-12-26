@@ -20,9 +20,30 @@ final alpha release acceptance. Human feedback remains deferred.
 - Idle, Walk and Flight remain separate editable actions with preserved ownership,
   export naming and explicit regeneration. No takeoff, landing or Avian Run.
 
+## Reviewing the revised Walk (#415)
+
+On a freshly generated recipe-17 bird, the Walk selector was playing the correct
+action: at default strength each foot traveled only 1.07 cm fore/aft. Newly
+generated Walk actions now cover 2.68 cm on the default bird in the same 1.2 s.
+They retain the half-cycle offset and 65% stance duty factor, with small
+support-timed fore/aft and vertical body movement. The shin-clearance and reach
+bounds can limit strong steps on particular proportions. Foot clearance is not
+artificially increased to exaggerate the impression of travel. Idle, Flight,
+geometry and saved actions are unchanged; use a fresh bird or explicitly
+regenerate the generated Walk, not an artist-edited action.
+
+The alternating support and short double-support intervals are informed by
+[observed quail walking](https://doi.org/10.1016/j.zool.2011.07.002), not copied
+animation or a species-specific timing target. At 24 and 30 fps in Blender
+5.2.1 both feet alternated, reached about 0.72 cm at swing apex and closed the
+loop. In all 24 documented shape/strength Walk cases (127 intervals) there
+were no detected non-adjacent crossings. The supported foot's reference-travel
+compensated displacement stayed below 0.001 cm. These are sampled engineering
+checks, not artistic acceptance. Compare front and side playback before alpha.
+
 ## Evidence and acceptance bounds
 
-The complete matrix covers default, contrasting, compact-wide, tall-narrow,
+The earlier recipe-17 baseline matrix covered default, contrasting, compact-wide, tall-narrow,
 long-low, short-wing, long-wing and small shapes. Idle/Walk/Flight at strengths
 0.1/1/2 all pass 127-interval checks: 72 cases, no detected non-adjacent crossings,
 zero sampled loop closure error. Across Walk cases, minimum foot height is

@@ -93,6 +93,53 @@ class AvianAnimationBlenderTests(unittest.TestCase):
                 self.assertLess(offset, 1e-7)
 
 
+    def test_selected_walk_visibly_alternates_feet_at_30fps_without_running_idle(self):
+        from math import floor
+        from object_core.objects import get_provider
+        from scripts.review_semantic_deformation import evaluated
+
+        self.scene.render.fps = 30
+        self.scene.render.fps_base = 1.
+        rig = next(obj for obj in self.root.children if obj.type == 'ARMATURE')
+        body = next(obj for obj in self.root.children if obj.type == 'MESH')
+        provider = get_provider('avian')
+        values = {param.key: param.default for param in provider.parameters}
+        rest = provider.mesh(values).parts[0].vertices
+        soles = {region.name: [i for i in region.vertex_indices if abs(rest[i][2]) < 1e-8]
+                 for region in provider.anatomy(values).regions if region.name.startswith('leg.')}
+        self.assertEqual(set(soles), {'leg.left', 'leg.right'})
+        for kind in ('Idle', 'Walk', 'Idle', 'Walk'):
+            self.settings.animation_clip = kind.upper()
+            self.assertEqual(bpy.ops.humanoid.select_animation_clip(), {'FINISHED'})
+            action = generated_action(self.root, kind)
+            self.assertIs(rig.animation_data.action, action)
+            start, end = action.frame_range
+            if kind == 'Walk':
+                self.assertAlmostEqual(end-start, 30 * self.settings.walk_duration, places=4)
+            y = {side: [] for side in soles}
+            z = {side: [] for side in soles}
+            for i in range(65):
+                frame = start + (end-start)*i/64
+                self.scene.frame_set(floor(frame), subframe=frame % 1)
+                points = evaluated(body)
+                for side, indices in soles.items():
+                    y[side].append(sum(points[j][1] for j in indices) / len(indices))
+                    z[side].append(min(points[j][2] for j in indices))
+            for side in soles:
+                travel = max(y[side])-min(y[side])
+                self.assertAlmostEqual(y[side][0], y[side][-1], places=5)
+                if kind == 'Walk':
+                    self.assertGreater(travel, 2.5)  # baseline used to move only 1.07 cm
+                    self.assertGreater(max(z[side]), .65)
+                else:
+                    self.assertLess(travel, 1e-4)
+                    self.assertLess(max(z[side]), 1e-4)
+            if kind == 'Walk':
+                for i in range(64):
+                    self.assertLess(min(z['leg.left'][i], z['leg.right'][i]), .025)
+                    self.assertAlmostEqual(z['leg.left'][i], z['leg.right'][(i+32)%64], places=4)
+                    self.assertAlmostEqual(y['leg.left'][i], y['leg.right'][(i+32)%64], places=4)
+
     def test_run_remains_unavailable_to_avian(self):
         self.settings.animation_clip = "RUN"
         self.assertFalse(bpy.ops.humanoid.select_animation_clip.poll())
