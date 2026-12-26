@@ -25,3 +25,27 @@ class HumanContactTests(unittest.TestCase):
         clip = get_provider('human').idle(4., 1.)
         self.assertEqual([(t.bone,t.keys) for t in clip.translations],
                          [('root',((0.,(0.,0.,0.)),(4.,(0.,0.,0.))))])
+
+    def test_walk_accepts_weight_then_extends_stance_leg_without_flattening_swing(self):
+        from math import degrees
+        clip = get_provider('human').locomotion(1.2, 1.)
+        for side, offset in (('left', 0.), ('right', .5)):
+            track = next(t for t in clip.tracks if t.bone == 'lower_leg.' + side)
+            bends = {round((t / clip.duration - offset) % 1., 8): -degrees(a)
+                     for t, a in track.keys}
+            contact, loading, stance = (bends[key] for key in (0., .125, .3125))
+            self.assertLess(contact, 18)
+            self.assertLess(stance, 18)
+            self.assertGreater(loading, max(contact, stance) + 5)
+            self.assertGreater(max(v for k, v in bends.items() if .65 < k < 1.), 43)
+
+    def test_run_and_exaggerated_walk_preserve_the_existing_compression_and_lift(self):
+        from math import cos, pi
+        from object_core.providers.human_gait import body_crouch
+        for running, strength in ((True, .7), (True, 1.4), (False, 2.)):
+            for phase in (0., .12, .25, .31, .5, .81, 1.):
+                expected = 180*min(strength, 1.)*((.045 if running else .020)
+                    + .008*(.5+.5*cos(4*pi*phase)))
+                self.assertAlmostEqual(body_crouch(180, strength, running, phase), expected)
+            schedule = contact_schedule(1., strength, 180, running)['left']
+            self.assertAlmostEqual(schedule.swing_height_cm, 180*(.05 if running else .025)*min(strength, 1.))
