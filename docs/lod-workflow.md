@@ -1,6 +1,6 @@
 # LOD workflow implementation
 
-## Current asset source selection (2026-12-15, proposed fix for #399)
+## Current asset source selection (2026-12-15; implemented in #401 for #399)
 
 The Static LOD Preview dialog resolves the current managed asset's base meshes
 rather than requiring the mesh itself to be the active Blender object. A single
@@ -12,10 +12,17 @@ unsupported source geometry are rejected before staging. Source eligibility,
 strict triangle budgets, independent copies and Apply/Discard semantics remain
 unchanged. An unmanaged standalone active mesh remains supported.
 
-Regression cases and a packaged Box source-resolution check are added; CI and
-live Blender/Godot acceptance are pending. The simple Box may not meet every
-reduction budget; use a detailed static mesh for quality and switching checks.
-No release gate is waived.
+Regression cases and the packaged generated-Box source-resolution check are
+implemented. On main `90c118cbb9bc70058886425a0668009b61ec1215`,
+[Tests run 52002971125](https://github.com/jhodges0845/Asset-Assistant/actions/runs/52002971125)
+passed all six jobs, including Blender 5.2.1 integration, static LOD save/reopen
+and undo, grouped LOD recovery, and packaged LOD export/reimport. This is
+headless engineering evidence, not acceptance of the live modal dialog, artist
+workflow, or visible Godot LOD transitions. The simple Box may legitimately not
+meet every reduction budget; use a detailed static mesh for reduction quality
+and switching checks. Follow [the consolidated acceptance session](alpha-acceptance.md)
+on the final installed candidate. #399 and #220 remain open; no release gate
+is waived.
 
 ## Scope decision (2026-11-12)
 
