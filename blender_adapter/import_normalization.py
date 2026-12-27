@@ -222,7 +222,14 @@ def install(import_ui):
 
     def execute(operator, context):
         previous_group = import_ui._previous_import_group(context.scene, context)
-        active = None
+        # The file helper's transaction ends when it returns the canonical root.
+        # Inspection/enrollment can still reject that root before replacement.
+        before = set(bpy.data.all_ids)
+        snapshot = import_ui._import_context_snapshot(context)
+        settings = getattr(context.scene, "humanoid_settings", None)
+        if settings is not None:
+            target, asset_use, last_export = settings.target, settings.asset_use, settings.last_export
+            validation = tuple((row.code, row.status, row.message) for row in settings.validation_results)
         try:
             active = import_ui.import_preflight_asset(context.scene, context)
             if active is None:
@@ -235,16 +242,37 @@ def install(import_ui):
             root = enroll_imported_working_asset(context, inspection)
             if root is None:
                 raise ValueError("Imported file does not contain usable mesh geometry.")
+            if not import_ui._import_group(root):
+                raise ValueError("Imported asset is missing its stable import boundary.")
+        except (ValueError, RuntimeError, OSError, AttributeError, TypeError) as error:
+            created = [item for item in bpy.data.all_ids if item not in before]
+            import_ui._rollback_failed_import(context, snapshot, created)
+            if settings is not None:
+                # Only enrollment changes these fields. Restore them if it made
+                # partial progress; the setters clear validation/export state.
+                if settings.target != target:
+                    settings.target = target
+                if settings.asset_use != asset_use:
+                    settings.asset_use = asset_use
+                if settings.last_export != last_export:
+                    settings.last_export = last_export
+                if tuple((row.code, row.status, row.message) for row in settings.validation_results) != validation:
+                    settings.validation_results.clear()
+                    for code, status, message in validation:
+                        row = settings.validation_results.add()
+                        row.code, row.status, row.message = code, status, message
+            operator.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+
+        # Replacement is the commit boundary: the previous imported asset can
+        # now be removed. Do not attempt precommit rollback after that deletion.
+        try:
             import_ui._finalize_import_replacement(context.scene, root, previous_group)
             clear_inspection_report(context.scene)
             import_ui._clear_selection(context)
             root.select_set(True)
             context.view_layer.objects.active = root
         except (ValueError, RuntimeError, OSError, AttributeError, TypeError) as error:
-            if active is not None:
-                new_group = import_ui._import_group(active)
-                if new_group and new_group != previous_group:
-                    import_ui._remove_import_group(new_group)
             operator.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
