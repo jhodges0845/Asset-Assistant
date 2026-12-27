@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import bpy
 import pytest
 from blender_adapter import asset_file_import_ui as files
+from blender_adapter.animation import action_curves
 from blender_adapter.asset_inspection_ui import inspect_selected_asset, adopt_external_asset
 from blender_adapter.targets import get_adapter
 
@@ -136,3 +137,115 @@ def test_import_activation_failure_removes_partial_data(monkeypatch, tmp_path):
         assert set(getattr(bpy.data, kind)) == original, kind
     assert set(bpy.context.selected_objects) == selected
     assert bpy.context.view_layer.objects.active == active
+
+
+@pytest.fixture
+def native_failure_fixture(tmp_path):
+    """Two real collection candidates and a separate artist-owned working scene."""
+    previous_scene = bpy.context.window.scene
+    previous_layer = bpy.context.window.view_layer
+    before = set(bpy.data.all_ids)
+    registered_here = not files.ASSET_ASSISTANT_OT_import_preflight_asset.is_registered
+    if registered_here:
+        files.register()
+    scene = bpy.data.scenes.new("Native rollback destination")
+    bpy.context.window.scene = scene
+    try:
+        bpy.ops.mesh.primitive_cube_add()
+        artist = bpy.context.object
+        artist.name = "Keep artist object"
+        artist["artist_note"] = "keep"
+        artist[files._IMPORT_GROUP_KEY] = "keep-prior-import"
+        artist[files._IMPORT_ROOT_KEY] = True
+        scene[files._CURRENT_IMPORT_GROUP_KEY] = "keep-prior-import"
+        material = bpy.data.materials.new("Keep artist material")
+        artist.data.materials.append(material)
+        artist.location.x = 2
+        artist.keyframe_insert(data_path="location", frame=1)
+        action = artist.animation_data.action
+        neighbor = bpy.data.objects.new("Keep separate object", None)
+        scene.collection.objects.link(neighbor)
+        neighbor.select_set(True)
+
+        populated = bpy.data.collections.new("Candidate with geometry")
+        empty = bpy.data.collections.new("Empty candidate")
+        source_mesh = bpy.data.meshes.new("File mesh")
+        source_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        source = bpy.data.objects.new("File object", source_mesh)
+        populated.objects.link(source)
+        source_mesh.materials.append(bpy.data.materials.new("File material"))
+        source.keyframe_insert(data_path="location", frame=1)
+        curve_data = bpy.data.curves.new("File curve data", type="CURVE")
+        curve_data.dimensions = "3D"
+        curve = bpy.data.objects.new("File curve", curve_data)
+        populated.objects.link(curve)
+        path = tmp_path / "native-rollback.blend"
+        bpy.data.libraries.write(str(path), {populated, empty})
+        report = files.preflight_asset_file(path)
+        assert report["status"] == "MULTIPLE_CANDIDATES"
+        assert set(report["candidates"]) == {populated.name, empty.name}
+        files._store_report(scene, report)
+        yield scene, artist, neighbor, material, action, populated.name, empty.name
+    finally:
+        bpy.context.window.scene = previous_scene
+        bpy.context.window.view_layer = previous_layer
+        created = [item for item in bpy.data.all_ids if item not in before]
+        if created:
+            bpy.data.batch_remove(ids=created)
+        if registered_here:
+            files.unregister()
+
+
+def _assert_failed_native_import_preserves_artist(scene, artist, neighbor, material, action,
+                                                  candidate_name, expected_error):
+    files.choose_blend_candidate(scene, candidate_name)
+    layer = bpy.context.window.view_layer
+    selected = set(bpy.context.selected_objects)
+    active = layer.objects.active
+    children = set(scene.collection.children)
+    before = set(bpy.data.all_ids)
+    preflight = {key: scene[key] for key in files._PREFLIGHT_KEYS if key in scene}
+    keys = tuple(tuple(key.co)
+                 for slot in action.slots
+                 for curve in action_curves(action, slot)
+                 for key in curve.keyframe_points)
+    with pytest.raises(RuntimeError, match=expected_error):
+        bpy.ops.asset_assistant.import_preflight_asset()
+    assert bpy.context.window.scene == scene
+    assert bpy.context.window.view_layer == layer
+    assert set(bpy.context.selected_objects) == selected
+    assert layer.objects.active == active
+    assert artist["artist_note"] == "keep"
+    assert artist[files._IMPORT_GROUP_KEY] == "keep-prior-import"
+    assert scene[files._CURRENT_IMPORT_GROUP_KEY] == "keep-prior-import"
+    assert artist.data.materials[0] == material
+    assert artist.animation_data.action == action
+    assert tuple(tuple(key.co)
+                 for slot in action.slots
+                 for curve in action_curves(action, slot)
+                 for key in curve.keyframe_points) == keys
+    assert neighbor.name in scene.objects
+    assert {key: scene[key] for key in files._PREFLIGHT_KEYS if key in scene} == preflight
+    assert set(bpy.data.all_ids) == before
+    assert set(scene.collection.children) == children
+
+
+def test_native_empty_collection_failure_restores_artist_scene(native_failure_fixture):
+    scene, artist, neighbor, material, action, _populated, empty = native_failure_fixture
+    _assert_failed_native_import_preserves_artist(
+        scene, artist, neighbor, material, action, empty, "does not contain any Blender objects")
+
+
+def test_native_activation_failure_restores_artist_scene(native_failure_fixture, monkeypatch):
+    scene, artist, neighbor, material, action, populated, _empty = native_failure_fixture
+    activate = files._activate_imported_object
+
+    def fail_activation(*args, **kwargs):
+        # Fail after the real activation has tagged new objects and cleared
+        # the previous artist selection, not merely before appending data.
+        activate(*args, **kwargs)
+        raise RuntimeError("Injected native activation failure")
+
+    monkeypatch.setattr(files, "_activate_imported_object", fail_activation)
+    _assert_failed_native_import_preserves_artist(
+        scene, artist, neighbor, material, action, populated, "Injected native activation failure")

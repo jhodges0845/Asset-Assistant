@@ -219,12 +219,28 @@ _IMPORT_DATA_KINDS = (
 )
 
 
-def _import_external(filepath, extension, context):
-    before = {kind: set(getattr(bpy.data, kind)) for kind in _IMPORT_DATA_KINDS}
+def _import_context_snapshot(context):
     scene = context.window.scene
     view_layer = context.window.view_layer
-    selected = tuple(context.selected_objects)
-    active = view_layer.objects.active
+    return scene, view_layer, tuple(context.selected_objects), view_layer.objects.active
+
+
+def _rollback_failed_import(context, snapshot, created):
+    scene, view_layer, selected, active = snapshot
+    context.window.scene = scene
+    context.window.view_layer = view_layer
+    if created:
+        bpy.data.batch_remove(ids=created)
+    _clear_selection(context)
+    for obj in selected:
+        obj.select_set(True)
+    view_layer.objects.active = active
+
+
+def _import_external(filepath, extension, context):
+    before = {kind: set(getattr(bpy.data, kind)) for kind in _IMPORT_DATA_KINDS}
+    snapshot = _import_context_snapshot(context)
+    scene, view_layer, _selected, _active = snapshot
     try:
         if extension in {".glb", ".gltf"}:
             from .gltf_color_import import extension_available, preserve_import_colors
@@ -258,32 +274,35 @@ def _import_external(filepath, extension, context):
             record_import_stashes(imported, set(bpy.data.actions) - before["actions"])
         return _activate_imported_object(context, imported, source=extension[1:].upper())
     except Exception:
-        context.window.scene = scene
-        context.window.view_layer = view_layer
         created = [item for kind in _IMPORT_DATA_KINDS
                    for item in getattr(bpy.data, kind) if item not in before[kind]]
-        if created:
-            bpy.data.batch_remove(ids=created)
-        _clear_selection(context)
-        for obj in selected:
-            obj.select_set(True)
-        view_layer.objects.active = active
+        _rollback_failed_import(context, snapshot, created)
         raise
 
 
 def _import_blend_collection(filepath, collection_name, context):
     if not collection_name:
         raise ValueError("Choose a .blend collection asset candidate first.")
-    with bpy.data.libraries.load(filepath, link=False) as (_data_from, data_to):
-        data_to.collections = [collection_name]
-    collection = data_to.collections[0] if data_to.collections else None
-    if collection is None:
-        raise RuntimeError("Blender could not append the selected collection.")
-    context.scene.collection.children.link(collection)
-    objects = tuple(collection.all_objects)
-    if not objects:
-        raise RuntimeError("The selected collection does not contain any Blender objects.")
-    return _activate_imported_object(context, objects, source="BLEND")
+    # A native collection can reference more datablock types than an exchange
+    # importer (for example curves or particle settings). Use Blender's main
+    # ID collection rather than assuming the exchange import data kinds.
+    before = set(bpy.data.all_ids)
+    snapshot = _import_context_snapshot(context)
+    try:
+        with bpy.data.libraries.load(filepath, link=False) as (_data_from, data_to):
+            data_to.collections = [collection_name]
+        collection = data_to.collections[0] if data_to.collections else None
+        if collection is None:
+            raise RuntimeError("Blender could not append the selected collection.")
+        context.scene.collection.children.link(collection)
+        objects = tuple(collection.all_objects)
+        if not objects:
+            raise RuntimeError("The selected collection does not contain any Blender objects.")
+        return _activate_imported_object(context, objects, source="BLEND")
+    except Exception:
+        created = [item for item in bpy.data.all_ids if item not in before]
+        _rollback_failed_import(context, snapshot, created)
+        raise
 
 
 def choose_blend_candidate(scene, collection_name):
