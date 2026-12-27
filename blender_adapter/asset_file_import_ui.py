@@ -131,7 +131,7 @@ def _choose_import_root(objects):
     return armatures[0] if len(armatures) == 1 else (meshes[0] if meshes else candidates[0])
 
 
-def _mark_import_boundary(objects, source):
+def _mark_import_boundary(objects, source, *, created_collections=()):
     """Record a non-owning boundary for one imported file."""
     group = uuid4().hex
     root = _choose_import_root(objects)
@@ -149,8 +149,9 @@ def _import_group(obj):
     return str(obj.get(_IMPORT_GROUP_KEY, ""))
 
 
-def _activate_imported_object(context, objects, source=""):
-    active = _mark_import_boundary(objects, source) if source else _choose_import_root(objects)
+def _activate_imported_object(context, objects, source="", *, created_collections=()):
+    active = (_mark_import_boundary(objects, source, created_collections=created_collections)
+              if source else _choose_import_root(objects))
     if active is None:
         return None
     _clear_selection(context)
@@ -272,7 +273,9 @@ def _import_external(filepath, extension, context):
         if extension in {".glb", ".gltf"}:
             from .gltf_import_stash import record_import_stashes
             record_import_stashes(imported, set(bpy.data.actions) - before["actions"])
-        return _activate_imported_object(context, imported, source=extension[1:].upper())
+        created_collections = set(bpy.data.collections) - before["collections"]
+        return _activate_imported_object(context, imported, source=extension[1:].upper(),
+                                         created_collections=created_collections)
     except Exception:
         created = [item for kind in _IMPORT_DATA_KINDS
                    for item in getattr(bpy.data, kind) if item not in before[kind]]
@@ -298,7 +301,9 @@ def _import_blend_collection(filepath, collection_name, context):
         objects = tuple(collection.all_objects)
         if not objects:
             raise RuntimeError("The selected collection does not contain any Blender objects.")
-        return _activate_imported_object(context, objects, source="BLEND")
+        created_collections = {item for item in bpy.data.collections if item not in before}
+        return _activate_imported_object(context, objects, source="BLEND",
+                                         created_collections=created_collections)
     except Exception:
         created = [item for item in bpy.data.all_ids if item not in before]
         _rollback_failed_import(context, snapshot, created)

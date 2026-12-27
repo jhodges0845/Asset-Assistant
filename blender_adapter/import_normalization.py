@@ -55,17 +55,21 @@ def _remove_empty_import_collections(collection_names):
             changed = True
 
 
-def _organize_import_collection(root, objects):
+def _organize_import_collection(root, objects, *, created_collections=()):
     """Put one imported working asset in one Blender collection without changing parenting."""
     scene = bpy.context.scene
     collection = bpy.data.collections.new(_asset_collection_name(root))
     scene.collection.children.link(collection)
 
     imported_objects = (root,) + tuple(objects)
+    # Only the file importer knows which collection IDs it created. An exchange
+    # importer can place objects in an artist's existing empty active collection.
+    # Moving those objects must not make that collection eligible for deletion.
+    created_collections = set(created_collections)
     previous_collection_names = set()
     for obj in imported_objects:
         current = tuple(getattr(obj, "users_collection", ()))
-        previous_collection_names.update(old.name for old in current if old is not collection)
+        previous_collection_names.update(old.name for old in current if old in created_collections)
         if collection not in current:
             collection.objects.link(obj)
         for old in current:
@@ -77,7 +81,7 @@ def _organize_import_collection(root, objects):
     return collection
 
 
-def normalized_import_root(objects, source, import_ui):
+def normalized_import_root(objects, source, import_ui, *, created_collections=()):
     """Create one canonical Blender root/collection without disturbing internal relations."""
     objects = tuple(objects)
     if not objects:
@@ -106,7 +110,7 @@ def normalized_import_root(objects, source, import_ui):
         obj.parent = root
         obj.matrix_world = world
 
-    _organize_import_collection(root, objects)
+    _organize_import_collection(root, objects, created_collections=created_collections)
     return root
 
 
@@ -211,8 +215,8 @@ def install(import_ui):
     """Install canonical import normalization before Blender registers operators."""
     global _ORIGINAL_EXECUTE
 
-    def mark_import_boundary(objects, source):
-        return normalized_import_root(objects, source, import_ui)
+    def mark_import_boundary(objects, source, *, created_collections=()):
+        return normalized_import_root(objects, source, import_ui, created_collections=created_collections)
 
     import_ui._mark_import_boundary = mark_import_boundary
 

@@ -214,3 +214,107 @@ def test_normalized_rejection_rolls_back_and_valid_replacement_still_works(
     assert not any(key in scene for key in files._PREFLIGHT_KEYS + inspection._INSPECTION_KEYS)
     assert artist.name in scene.objects and neighbor.name in scene.objects
     assert artist.animation_data.action == action and _keys(action) == original_keys
+
+
+@pytest.mark.parametrize("reject", [False, True], ids=["success", "rejection"])
+def test_glb_import_preserves_existing_empty_active_artist_collection(
+        installed_import_scene, reject, tmp_path, monkeypatch):
+    scene = installed_import_scene
+    before_source = set(bpy.data.all_ids)
+    source = _collection(scene, "Synthetic GLB source")
+    if reject:
+        first, first_body = _rigged(source, "First", -2)
+        second, second_body = _rigged(source, "Second", 2)
+        objects = (first, first_body, second, second_body)
+    else:
+        objects = (_mesh(source, "Valid prop"),)
+    path = tmp_path / "asset.glb"
+    _write_asset(path, source, objects)
+    _select()
+    _remove_created(before_source)
+
+    parent = _collection(scene, "Artist parent")
+    reserved = bpy.data.collections.new("Reserved artist collection")
+    sibling = bpy.data.collections.new("Populated artist collection")
+    parent.children.link(reserved)
+    parent.children.link(sibling)
+    reserved["artist_note"] = "Keep empty collection and hierarchy"
+    reserved.color_tag = "COLOR_03"
+    artist = _mesh(sibling, "Artist mesh")
+    neighbor = _mesh(sibling, "Neighbor")
+    action = _keyed(artist, "Artist action")
+    material = artist.data.materials[0]
+    original_keys = _keys(action)
+    _select(artist, neighbor)
+    layer = bpy.context.view_layer
+    layer.update()
+    layer.active_layer_collection = layer.layer_collection.children[parent.name].children[reserved.name]
+    reserved_name, reserved_pointer = reserved.name, reserved.as_pointer()
+    assert len(reserved.objects) == 0 and len(reserved.children) == 0
+    assert layer.active_layer_collection.collection == reserved
+    assert bpy.ops.asset_assistant.preflight_asset_file(filepath=str(path)) == {"FINISHED"}
+    before = {item.as_pointer(): (item.bl_rna.identifier, item.name_full) for item in bpy.data.all_ids}
+    report = {key: scene[key] for key in files._PREFLIGHT_KEYS if key in scene}
+    settings = scene.humanoid_settings
+    prior_target, prior_use = settings.target, settings.asset_use
+    observed_import_collection = []
+    inspect_calls = []
+    finalize_calls = []
+    organize = normalization._organize_import_collection
+    inspect = inspection.inspect_selected_asset
+    finalize = files._finalize_import_replacement
+
+    def observe_organize(root, imported, *args, **kwargs):
+        observed_import_collection.append(any(
+            collection.as_pointer() == reserved_pointer
+            for obj in imported for collection in obj.users_collection))
+        return organize(root, imported, *args, **kwargs)
+
+    def observe_inspect(root):
+        result = inspect(root)
+        inspect_calls.append((result["metrics"]["armatures"], result["can_adopt"]))
+        return result
+
+    def observe_finalize(*args, **kwargs):
+        finalize_calls.append(True)
+        return finalize(*args, **kwargs)
+
+    monkeypatch.setattr(normalization, "_organize_import_collection", observe_organize)
+    monkeypatch.setattr(inspection, "inspect_selected_asset", observe_inspect)
+    monkeypatch.setattr(files, "_finalize_import_replacement", observe_finalize)
+    if reject:
+        with pytest.raises(RuntimeError, match="could not be normalized"):
+            bpy.ops.asset_assistant.import_preflight_asset()
+        assert inspect_calls == [(2, False)]
+        assert finalize_calls == []
+    else:
+        assert bpy.ops.asset_assistant.import_preflight_asset() == {"FINISHED"}
+        assert inspect_calls == [(0, True)]
+        assert finalize_calls == [True]
+    # Establish that the real importer used the existing empty collection.
+    assert observed_import_collection == [True]
+    after = {item.as_pointer(): (item.bl_rna.identifier, item.name_full) for item in bpy.data.all_ids}
+    assert all(after.get(pointer) == identity for pointer, identity in before.items())
+    assert bpy.data.collections[reserved_name].as_pointer() == reserved_pointer
+    assert set(parent.children) == {reserved, sibling}
+    assert set(sibling.objects) == {artist, neighbor}
+    assert len(reserved.objects) == 0 and len(reserved.children) == 0
+    assert reserved["artist_note"] == "Keep empty collection and hierarchy"
+    assert reserved.color_tag == "COLOR_03"
+    assert bpy.context.window.scene == scene and bpy.context.window.view_layer == layer
+    assert layer.active_layer_collection.collection == reserved
+    assert artist.animation_data.action == action and _keys(action) == original_keys
+    assert artist.data.materials[0] == material and material["artist_note"] == "keep material"
+    if reject:
+        assert before == after
+        assert layer.objects.active == neighbor
+        assert set(bpy.context.selected_objects) == {artist, neighbor}
+        assert settings.target == prior_target and settings.asset_use == prior_use
+        assert {key: scene[key] for key in files._PREFLIGHT_KEYS if key in scene} == report
+    else:
+        root = settings.target
+        assert root == layer.objects.active
+        assert set(bpy.context.selected_objects) == {root}
+        assert root.get("asset_assistant_external_capability") == "STATIC"
+        assert scene[files._CURRENT_IMPORT_GROUP_KEY] == files._import_group(root)
+        assert set(root.users_collection[0].objects) == {root, *root.children}
