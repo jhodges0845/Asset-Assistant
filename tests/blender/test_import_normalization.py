@@ -84,13 +84,23 @@ class ImportedWorkingAssetNormalizationTests(unittest.TestCase):
     def test_import_is_reorganized_into_one_asset_collection(self):
         importer_collection, rig, mesh = self._importer_shape()
         importer_collection_name = importer_collection.name
+        artist_collection = bpy.data.collections.new("Artist collection")
+        self.scene.collection.children.link(artist_collection)
+        artist_collection["artist_note"] = "Keep the reserved collection"
+        artist_collection.objects.link(rig)
 
         class _ImportUi:
             _IMPORT_GROUP_KEY = _IMPORT_GROUP_KEY
             _IMPORT_ROOT_KEY = _IMPORT_ROOT_KEY
             _IMPORT_SOURCE_KEY = _IMPORT_SOURCE_KEY
 
-        root = normalized_import_root((rig, mesh), "GLB", _ImportUi)
+        root = normalized_import_root((rig, mesh), "GLB", _ImportUi,
+                                      created_collections={importer_collection})
+
+        # Only the collection explicitly created by this importer is removed.
+        self.assertIs(bpy.data.collections.get(artist_collection.name), artist_collection)
+        self.assertEqual(0, len(artist_collection.objects))
+        self.assertEqual("Keep the reserved collection", artist_collection["artist_note"])
 
         # The importer collection is intentionally removed during normalization, so
         # keep its name before the call instead of dereferencing removed Blender RNA.
