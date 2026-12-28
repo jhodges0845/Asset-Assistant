@@ -222,6 +222,32 @@ with tempfile.TemporaryDirectory() as directory:
             assert len(geometry.loop_triangles) == 12, path.name
             assert all(math.isfinite(v) for vertex in geometry.vertices for v in vertex.co), path.name
 
+        # Exercise new preview in the isolated installed ZIP; never invoke
+        # the replacement operator against a previously generated asset.
+        from humanoid_blender.canine_identity import asset_recipe_identity
+        from humanoid_blender.modification import inspect_generated_asset
+        from humanoid_blender.targets import recipe_export_issues
+        preview_key = core.CANINE_PREVIEW_KEY
+        scene.humanoid_settings.object_type = preview_key
+        layout = recording_layout()
+        presentation_registry.registry.resolve("workspace.create")(
+            SimpleNamespace(layout=layout), bpy.context, ui, None, None)
+        labels = [call.kwargs.get("text", "") for call in layout.label.call_args_list]
+        assert any("no generated clips or managed export" in text for text in labels)
+        assert bpy.ops.humanoid.generate_blockout() == {"FINISHED"}
+        experimental = scene.humanoid_settings.target
+        assert experimental != box and bpy.data.objects.get(box.name) == box
+        assert asset_recipe_identity(experimental) == core.CANINE_PREVIEW_ASSET_IDENTITY
+        assert bpy.ops.humanoid.add_basic_rig() == {"FINISHED"}
+        assert len(next(obj for obj in experimental.children if obj.type == "ARMATURE").data.bones) == 52
+        assert inspect_generated_asset(experimental).owns_rig
+        setattr(scene.humanoid_settings, preview_key + "_body_preset", "compact")
+        assert bpy.ops.asset_assistant.modify_preview() == {"FINISHED"}
+        assert bpy.ops.asset_assistant.modify_apply() == {"FINISHED"}
+        assert experimental["body_preset"] == "compact"
+        assert recipe_export_issues(experimental)[0].status == "ERROR"
+        print("PACKAGED_QUADRUPED_PREVIEW_OK: explicit create, rig, Modify; no managed export")
+
         print("PACKAGED_ADDON_OK: Asset Assistant isolated ZIP loaded, generated, rigged, animated, validated, and exported successfully")
     finally:
         humanoid_blender.unregister()

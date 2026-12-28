@@ -16,6 +16,8 @@ canonical_provider_key = _objects.canonical_provider_key
 get_provider = _objects.get_provider
 _asset_recipe = import_module(_core_name + '.asset_recipe')
 CANINE_V16_ASSET_IDENTITY = _asset_recipe.CANINE_V16_ASSET_IDENTITY
+CANINE_PREVIEW_KEY = _asset_recipe.CANINE_PREVIEW_KEY
+CANINE_PREVIEW_ASSET_IDENTITY = _asset_recipe.CANINE_PREVIEW_ASSET_IDENTITY
 effective_recipe_identity = _asset_recipe.effective_recipe_identity
 provider_for_recipe = _asset_recipe.provider_for_recipe
 

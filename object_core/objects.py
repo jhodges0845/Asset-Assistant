@@ -19,6 +19,8 @@ from .providers import (
 )
 
 
+from .providers.quadruped_preview import QuadrupedPreviewProvider
+
 LEGACY_PROVIDER_KEYS = {"dog": "quadruped"}
 
 
@@ -109,7 +111,7 @@ def _validate_semantic_targets(provider):
 
 OBJECT_TYPES = {
     provider.key: validate_provider(provider)
-    for provider in (HumanoidProvider(), HumanProvider(), BoxProvider(), QuadrupedProvider(), AvianProvider())
+    for provider in (HumanoidProvider(), HumanProvider(), BoxProvider(), QuadrupedProvider(), AvianProvider(), QuadrupedPreviewProvider())
 }
 
 

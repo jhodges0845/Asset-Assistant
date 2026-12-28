@@ -154,6 +154,9 @@ def validate_animation_payload(payload, rig):
     target = payload.get('target') or {}
     from .canine_identity import asset_recipe_identity
     identity = asset_recipe_identity(rig.parent)
+    from .core import CANINE_PREVIEW_ASSET_IDENTITY
+    if identity == CANINE_PREVIEW_ASSET_IDENTITY:
+        raise ValueError('Experimental quadruped preview does not support managed animation JSON yet')
     if 'recipe_identity' in target and (
             not isinstance(target['recipe_identity'], str) or target['recipe_identity'] != identity):
         raise ValueError('Animation JSON recipe identity does not match the generated rig')
@@ -214,6 +217,9 @@ def create_action_from_payload(root, rig, scene, normalized):
     from .canine_identity import asset_recipe_identity
     from .core import CANINE_V16_ASSET_IDENTITY
     identity = asset_recipe_identity(root)
+    from .core import CANINE_PREVIEW_ASSET_IDENTITY
+    if identity == CANINE_PREVIEW_ASSET_IDENTITY:
+        raise ValueError('Experimental quadruped preview does not support managed animation JSON yet')
     if (normalized.get('recipe_identity', CANINE_V16_ASSET_IDENTITY if identity else None)
             != identity):
         raise ValueError('Animation JSON recipe identity no longer matches the rig')

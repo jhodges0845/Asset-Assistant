@@ -223,6 +223,15 @@ def _inspect_generated_asset(root, expected_mesh=None):
         expected_mesh=expected_mesh,
     )
     has_rig, owns_rig = _rig_state(root, warnings)
+    from .core import CANINE_PREVIEW_KEY
+    if provider.key == CANINE_PREVIEW_KEY:
+        from .quadruped_preview_ownership import preview_geometry_exact, preview_rig_exact
+        if owns_geometry and not preview_geometry_exact(root, provider, values):
+            owns_geometry = False
+            warnings.append("Preview geometry has artist edits; it will not be replaced.")
+        if owns_rig and not preview_rig_exact(root, provider, values):
+            owns_rig = False
+            warnings.append("Preview rig/weights have artist edits; they will not be replaced.")
     has_materials, owns_materials = _material_state(root, provider, values, warnings)
     animations, has_animations, owns_animations = _animation_state(root, warnings)
 
@@ -428,6 +437,13 @@ def apply_parameter_modification(root, plan):
             if original_collection not in obj.users_collection:
                 original_collection.objects.link(obj)
             obj.parent = root
+            # Only the brand-new preview staging objects may be unlinked.
+            # Leave existing artist collection memberships untouched.
+            from .core import CANINE_PREVIEW_KEY
+            if provider.key == CANINE_PREVIEW_KEY:
+                for collection in tuple(staged.users_collection):
+                    if collection != original_collection and collection in obj.users_collection:
+                        collection.objects.unlink(obj)
 
         old_mesh_by_part = {obj.get("part_name", obj.get("body_part")): obj for obj in old_meshes}
         for obj in staged_meshes:

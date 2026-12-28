@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read-only resolution of generated canine root/rig metadata."""
-from .core import (CANINE_V16_ASSET_IDENTITY, canonical_provider_key,
+from .core import (CANINE_V16_ASSET_IDENTITY, CANINE_PREVIEW_KEY, CANINE_PREVIEW_ASSET_IDENTITY, canonical_provider_key,
                    effective_recipe_identity, provider_for_recipe)
 
 CANINE_IDENTITY_KEY = 'asset_assistant_canine_recipe_identity'
@@ -45,8 +45,11 @@ def provider_for_asset(root):
 
 def mark_new_canine_asset(root):
     """Stamp only newly generated roots, not legacy reads or existing assets."""
-    if canonical_provider_key(root.get('object_type', 'humanoid')) == 'quadruped':
+    key = canonical_provider_key(root.get('object_type', 'humanoid'))
+    if key == 'quadruped':
         root[CANINE_IDENTITY_KEY] = CANINE_V16_ASSET_IDENTITY
+    elif key == CANINE_PREVIEW_KEY:
+        root[CANINE_IDENTITY_KEY] = CANINE_PREVIEW_ASSET_IDENTITY
 
 
 def preserve_recipe_on_staged_asset(source, staged):
@@ -75,5 +78,6 @@ def validate_recipe_ancestors(objects):
     for obj in objects:
         while obj is not None and obj not in seen:
             seen.add(obj)
-            asset_recipe_identity(obj)
+            if asset_recipe_identity(obj) == CANINE_PREVIEW_ASSET_IDENTITY:
+                raise ValueError('Experimental quadruped preview has no qualified managed export yet.')
             obj = obj.parent

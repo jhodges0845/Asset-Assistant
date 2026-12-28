@@ -110,6 +110,13 @@ def _draw_generate(panel, context, ui, working_asset_ui):
     create.separator(factor=0.5)
 
     _draw_asset_tiles(create, settings, ui)
+    from .core import CANINE_PREVIEW_KEY
+    preview = create.row(align=True)
+    preview.prop_enum(settings, "object_type", CANINE_PREVIEW_KEY,
+                      text="Experimental Quadruped Preview", icon="ARMATURE_DATA")
+    if settings.object_type == CANINE_PREVIEW_KEY:
+        create.label(text="Opt-in neutral and manual rig only; no generated clips or managed export.", icon="INFO")
+        create.label(text="Existing assets are never replaced by this preview.")
     if settings.object_type == "human":
         create.label(text="Generate, then open Animate > Rig & Pose.", icon="INFO")
     elif settings.object_type == "avian":
@@ -140,9 +147,13 @@ def _draw_generate(panel, context, ui, working_asset_ui):
     create.separator(factor=0.75)
     action = create.row()
     action.scale_y = 2.0
-    replacing = getattr(settings, "target", None) is not None
+    previous = getattr(settings, "target", None)
+    previous_get = getattr(previous, "get", None)
+    preview_involved = (settings.object_type == CANINE_PREVIEW_KEY or
+                        (callable(previous_get) and previous_get("object_type") == CANINE_PREVIEW_KEY))
+    replacing = previous is not None and not preview_involved
     action.operator(
-        "asset_assistant.generate_replace_current",
+        "humanoid.generate_blockout" if preview_involved else "asset_assistant.generate_replace_current",
         text=("Replace Current with " if replacing else "Generate ") + provider.label,
         icon="FILE_REFRESH" if replacing else "ADD",
     )
