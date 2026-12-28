@@ -2,6 +2,13 @@
 
 This is the working source of truth for current development priorities. Before continuing development, verify live GitHub main, open PRs, and CI state rather than assuming the state recorded here is still current.
 
+## 2026-12-28 experimental quadruped gait checkpoint
+
+- [x] Qualify direct structural poses for all three opt-in v17 presets, Walk and Trot: 3,096 poses, each passing native and independent surface checks with exact loop-end pose parity. See [experimental quadruped preview](quadruped-preview.md#structural-gait-checkpoint-2026-12-28).
+- [ ] Verify continuous native Action interpolation, physical contacts and playback, including derivative bounds, loop continuity, artist ownership, save/reopen and clip switching.
+- [ ] Verify the supported export/import path and target-engine playback independently; previous precision/resampling failures remain unresolved.
+- [ ] Complete consolidated owner visual acceptance. [#413](https://github.com/jhodges0845/Asset-Assistant/issues/413) stays open. No managed preview animation/export or alpha release is approved.
+
 ## 2026-12-19 Godot playback verification
 
 - [x] Run the combined viewer in Godot 4.8 with `--headless --path REVIEW -- --check`. After 200 ms of warmup, check finite bone poses, movement and same-phase repeatability over one cycle for each of nine clips. A frozen Human Walk control failed as expected. Rock checks cover range metadata and triangle counts.
