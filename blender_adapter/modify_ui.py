@@ -61,7 +61,8 @@ def _parameter_request(context, root):
         value = getattr(settings, _field_name(ui, provider, field))
         if value != root.get(field.key, getattr(provider, "legacy_defaults", {}).get(field.key)):
             changes.append((field.key, value))
-    return ModificationRequest(parameter_changes=tuple(changes))
+    from .canine_identity import asset_recipe_identity
+    return ModificationRequest(parameter_changes=tuple(changes), recipe_identity=asset_recipe_identity(root))
 
 
 def _plan(context, root):

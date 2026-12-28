@@ -16,7 +16,10 @@ _GENERATED_TEXTURE_MARKER = 'asset_assistant_generated_texture'
 def recipe_export_issues(root):
     from .canine_identity import asset_recipe_identity
     try:
-        asset_recipe_identity(root)
+        from .core import CANINE_PREVIEW_ASSET_IDENTITY
+        if asset_recipe_identity(root) == CANINE_PREVIEW_ASSET_IDENTITY:
+            return (ValidationIssue('export_recipe_identity', 'ERROR',
+                                    'Experimental quadruped preview has no qualified managed export yet.'),)
     except ValueError as error:
         return (ValidationIssue('export_recipe_identity', 'ERROR', str(error)),)
     return ()
