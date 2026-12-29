@@ -31,8 +31,8 @@ cross-region clearance of at least 0.02 cm. Across all six cycles the
 largest reported direct-pose paw target error was below 0.00002 cm. First
 and last evaluated meshes and transforms matched exactly for each cycle.
 
-**This is a sampled structural checkpoint, not continuous animation
-acceptance.** It does not establish interpolated movement, native Action
+**This was a sampled structural checkpoint, not continuous animation
+acceptance.** By itself it does not establish interpolated movement, native Action
 playback or velocity/acceleration bounds, Blender export/import, Godot
 playback, visual quality, or arbitrary-size coverage. Prior experimental
 transport checks identified precision and resampling failures; those gates
@@ -43,8 +43,9 @@ work in [#413](https://github.com/jhodges0845/Asset-Assistant/issues/413).
 ## Standard Walk playback checkpoint (2026-12-28)
 
 One private Standard Walk Action at 24 fps has now passed the following
-engineering checks on the standard v17 preset. These results do not qualify
-the other five body/gait combinations for interpolated playback.
+engineering checks on the standard v17 preset. These Walk results do not
+qualify any other body/gait combination by inference. The separately tested
+Standard Trot is recorded below.
 
 - The saved and reopened Action retained 308 free-handle Bézier curves and
   313,621 scalar keys exactly. Its 517 frozen phase samples passed the native
@@ -107,7 +108,51 @@ with a final binary32 position conversion. For this exact standard Walk fixture:
 
 This qualifies the exact private Standard Walk engineering fixture, not
 ordinary stock GLB playback, a supported managed export option, arbitrary
-shapes or the remaining five gait/preset combinations. The scalar renderer
+shapes or other gait/preset combinations. The scalar renderer
 companion is not the stock Godot AnimationPlayer workflow. Managed v17 animation
 and export remain disabled, and owner visual acceptance and issue #413 remain
 open. No change to existing v16 assets.
+
+## Standard Trot private playback and scalar transport checkpoint (2026-12-29)
+
+A second exact engineering fixture, Standard Trot on the same v17 standard
+preset, completed native playback and private scalar-companion transport
+independently of the Walk qualification. The 24 fps Action runs for 0.72 s,
+with 308 free-handle Bézier curves and 246,631 scalar keys preserved exactly
+on save/reopen. All 515 native phase samples and independent surface audits
+passed, with exact evaluated mesh/transform loop-end parity, no folds or
+unwanted contacts, and maximum stance-sole position error below 0.00002 cm.
+All 10,616 dense native numerical samples, 3,199 physical corrective-motion
+derivative intervals and four contact events passed the existing gates.
+The maximum dense native skin error was below 0.000021 cm (allowance 0.0002 cm).
+The derivative enclosures cover the defined corrective quantities, not exact
+C1/C2 equality of every stored bone channel.
+
+Fresh stock Blender GLB export from the reopened Action preserved the 88
+cubic-spline channels and exact normalized time-origin shift; static geometry,
+indices, UVs, joint identities and bind data matched the Standard Walk fixture.
+The same deterministic balanced 16-bit weight representation was recomputed
+from the newly exported data. Actual Godot 4.8 direct-source-time scalar-companion
+renderer verification passed 35 representative, 515 structural and 10,616
+dense sampled poses, including actual encoded normal/tangent readback; the
+maximum dense transport error was below 0.000021 cm. Directed proof covered
+8,953 endpoints and 8,952 intervals. The continuous transport upper bound is
+0.000092 cm, within the unchanged 0.0002 cm numerical allowance; combined
+positional error is below 0.000888 cm, within the unchanged 0.001 cm gate.
+
+Loop semantics were checked separately: the exact stored raw endpoint
+(approximately 0.720000029 s) and actual wrap at the nominal 0.72 s duration
+and second loop match the start bones, mesh, normals and tangents bitwise.
+Non-looping evaluation at nominal 0.72 s differs by about 0.000003072 cm,
+well below the existing 0.001 cm seam gate; it is not an exact stored endpoint
+and is not claimed to be bitwise identical. Neither duration nor gate changed.
+
+Only the exact Standard Walk and Standard Trot fixtures have qualified private
+interpolated playback and scalar-companion transport. Tall Walk, Tall Trot,
+Compact Walk and Compact Trot still require independent playback and transport
+qualification. Ordinary stock Godot playback, supported managed animation and
+export/import regression across presets, continuous visual/normal quality,
+and owner visual acceptance remain open. The experimental preview's managed
+animation/export remain disabled, existing v16 assets are unchanged, and
+[#413](https://github.com/jhodges0845/Asset-Assistant/issues/413) remains open.
+No alpha release is approved.
