@@ -56,6 +56,48 @@ class AtomicTests(unittest.TestCase):
         self.assertEqual(audit[1]["opaque_extension_cache"] is not None,mode=="cache")
     def test_success(self):self.success("success")
     def test_cache(self):self.success("cache")
+
+    def test_actual_default_owner_capture_policy(self):
+        # Compare TokenOwner and TokenUser independently; actual file creation
+        # deliberately uses the process default owner (no synthetic correction).
+        adv=ctypes.WinDLL("advapi32",use_last_error=True)
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel.GetCurrentProcess.argtypes=[];kernel.GetCurrentProcess.restype=wintypes.HANDLE
+        kernel.CloseHandle.argtypes=[wintypes.HANDLE];kernel.CloseHandle.restype=wintypes.BOOL
+        adv.OpenProcessToken.argtypes=[wintypes.HANDLE,wintypes.DWORD,ctypes.POINTER(wintypes.HANDLE)]
+        adv.OpenProcessToken.restype=wintypes.BOOL
+        adv.GetTokenInformation.argtypes=[wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD,ctypes.POINTER(wintypes.DWORD)]
+        adv.GetTokenInformation.restype=wintypes.BOOL
+        adv.EqualSid.argtypes=[ctypes.c_void_p,ctypes.c_void_p];adv.EqualSid.restype=wintypes.BOOL
+        token=wintypes.HANDLE()
+        self.assertTrue(adv.OpenProcessToken(kernel.GetCurrentProcess(),0x8,ctypes.byref(token)))
+        try:
+            data=[]
+            for kind in (1,4): # TokenUser, TokenOwner
+                needed=wintypes.DWORD()
+                self.assertFalse(adv.GetTokenInformation(token,kind,None,0,ctypes.byref(needed)))
+                self.assertEqual(ctypes.get_last_error(),122)
+                self.assertGreater(needed.value,0)
+                buf=ctypes.create_string_buffer(needed.value)
+                self.assertTrue(adv.GetTokenInformation(token,kind,buf,len(buf),ctypes.byref(needed)))
+                data.append(buf)
+            user,owner=[ctypes.cast(buf,ctypes.POINTER(ctypes.c_void_p)).contents for buf in data]
+            equal=bool(adv.EqualSid(user,owner))
+        finally:
+            self.assertTrue(kernel.CloseHandle(token))
+        result,audit,root,error=self.run_mode("default-owner")
+        self.assertTrue(audit and audit[0]["owned_tree_empty"])
+        self.assertEqual(audit[0]["exit_code"],0)
+        if equal:
+            self.assertIsNone(error,error)
+            self.assertEqual(result.data,b"synthetic exact atomic snapshot")
+            self.assertFalse(root.exists())
+        else:
+            self.assertIsNone(result)
+            self.assertTrue(any("owner_equal=False" in m and "sid_equal=True" in m for m in error),error)
+            self.assertTrue(root.exists())
+            self.assertEqual((root/"snapshot-output"/"snapshot.blend").read_bytes(),b"synthetic exact atomic snapshot")
+
     def test_actual_failure_modes(self):
         for mode,expected in {"missing":"inventory","leftover":"inventory","extra":"inventory","hardlink":"inventory",
                               "hardlink-only":"exit-failure","oversize":"bounded physical inventory","wrong":"receipt does not match",

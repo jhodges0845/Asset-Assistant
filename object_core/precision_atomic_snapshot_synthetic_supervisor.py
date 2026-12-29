@@ -16,8 +16,8 @@ from .precision_synthetic_supervisor import _path, _overlap, _verify_pin, _monit
 from .precision_system_root import verify_system_root
 from .precision_worker_contract import WorkerLimits, ExitEvidence, ObservedLiveSnapshot
 
-_ATOMIC_SYNTHETIC_SHA = "88b524c133870b0d722deae98e3e4bb99bbec454935e52356ce3b4ec450451ea"
-_ATOMIC_MODES = frozenset({"success","missing","leftover","extra","hardlink","hardlink-only","oversize","wrong","nonzero","sleep","cache","cache-extra","cache-large"})
+_ATOMIC_SYNTHETIC_SHA = "9ae6712e56f5013f73c186b42dd0a1b660bd08d127709554e8da9bf1f330cd67"
+_ATOMIC_MODES = frozenset({"success","missing","leftover","extra","hardlink","hardlink-only","oversize","wrong","nonzero","sleep","cache","cache-extra","cache-large","default-owner"})
 _SYNTHETIC_LIMITS = WorkerLimits(3, 3, 128*1024*1024, 4096, 4096, 8192, 64*1024*1024)
 _SYNTHETIC_PINS = ("1"*64, "2"*64, "3"*64)
 
