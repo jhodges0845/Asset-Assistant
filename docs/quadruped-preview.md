@@ -147,12 +147,87 @@ Non-looping evaluation at nominal 0.72 s differs by about 0.000003072 cm,
 well below the existing 0.001 cm seam gate; it is not an exact stored endpoint
 and is not claimed to be bitwise identical. Neither duration nor gate changed.
 
-Only the exact Standard Walk and Standard Trot fixtures have qualified private
-interpolated playback and scalar-companion transport. Tall Walk, Tall Trot,
-Compact Walk and Compact Trot still require independent playback and transport
-qualification. Ordinary stock Godot playback, supported managed animation and
-export/import regression across presets, continuous visual/normal quality,
-and owner visual acceptance remain open. The experimental preview's managed
-animation/export remain disabled, existing v16 assets are unchanged, and
-[#413](https://github.com/jhodges0845/Asset-Assistant/issues/413) remains open.
-No alpha release is approved.
+These two Standard fixtures do not qualify other presets. Subsequent
+independent Compact and Tall evidence is recorded below.
+
+## Compact Trot private playback and scalar transport checkpoint (2026-12-29)
+
+The exact Compact Trot fixture passed native playback on the compact v17
+preset independently of Standard Trot. The 24 fps, 0.72 s Action retained
+308 free-handle Bézier curves and 246,631 scalar keys exactly on save/reopen.
+All 515 native phase samples and independent surface audits, 9,643 unique
+dense native samples, 3,199 corrective-motion derivative intervals, and four
+contact events passed the original gates. The evaluated loop is exact and
+the surface audits found no folds or unwanted contacts.
+
+Fresh raw GLB export preserved the 88 cubic channels, static geometry,
+joint identities and bind data; balanced weights were independently
+recomputed for all 13,900 exported vertex rows. In this fixture two
+constant raw pelvis rotation channels are optimized away by the ordinary
+importer. The private scalar companion instead retains all raw channels.
+Actual Godot 4.8 renderer comparisons passed 35 representative, 515
+structural and all 9,643 dense poses, including the sampled encoded
+normal/tangent checks. The dense renderer positional error was below
+0.000019 cm. Directed transport proof covered 8,630 endpoints and 8,629
+intervals, with upper bound below 0.000093 cm (allowance 0.0002 cm);
+the combined bound is below 0.000890 cm (gate 0.001 cm). The full numerical
+allowance is preserved.
+
+The stored raw endpoint and the nominal 0.72 s wrap and second loop are
+bitwise exact for bones, mesh, normals and tangents. Non-looping evaluation
+at nominal 0.72 s differs by less than 0.000003 cm, within the existing
+seam gate rather than bitwise exact. These results qualify the exact private
+fixture, not normal stock Godot playback.
+
+## Compact Walk native playback checkpoint (2026-12-29)
+
+The compact Walk Action at 24 fps (1.2 s) retained 308 free-handle Bézier
+curves and 260,183 scalar keys exactly on save/reopen. All 517 native phases
+and independent evaluated-surface audits, 12,308 unique dense native samples,
+3,375 corrective-motion derivative intervals and eight contact events
+passed. Loop evaluated mesh/transform endpoints are bitwise exact; the
+surface audits found zero folds and unwanted contacts. The maximum dense
+native numerical skin error is below 0.000019 cm. Directed curve and actual
+time-lookup bounds plus the full unchanged 0.0002 cm numerical allowance
+are below the 0.001 cm positional gate. Export and scalar-companion transport
+of this fixture are a separate qualification still in progress.
+
+## Tall Walk alternate deterministic source-phase checkpoint (2026-12-29)
+
+Ordinary interpolated Action playback for the Tall Walk fixture remains
+unqualified: the corrective acceleration limit failed on the stock path.
+An alternate private source-law companion evaluates the same frozen
+motion directly instead of relying on those stored curves. It is not
+ordinary Blender Action playback or stock GLB import.
+
+In the alternate path, all 549 historical evaluated poses and 2,148
+specified physical windows passed actual and independent directed checks
+in Blender and Godot. Godot also passed all 16 binary64 threshold-neighbor
+witnesses and a regular witness (566 samples total), with exact raw loop
+and final mesh cast. Directed historical corrective angular acceleration
+is below the unchanged 750 limit for all four limbs. A separate continuous
+value-graph proof covered the complete phase domain, including 15 internal
+chart boundaries and eight threshold-root unions. The fixed-build
+deterministic binary64 source-phase transfer proof bounds graph and cast
+error below 0.000035 cm (allowance 0.0002 cm). The private Godot companion
+also passed 121 renderer-backed integer-tick frames on a clean saved scene
+reopen, with exact loop and phase endpoint parity.
+
+These are exact source-phase numerical and historical physical proofs for
+one private Tall Walk fixture. They do not establish derivatives across
+threshold jumps, arbitrary wall-time mapping, real-time performance,
+ordinary Action or stock GLB transport, or a supported product entry point.
+
+## Remaining qualification
+
+Three exact private native/GLB scalar-companion fixtures are qualified:
+Standard Walk, Standard Trot and Compact Trot. Compact Walk native playback
+has passed; its export/transport remains open. Tall Walk's alternate
+private source-phase companion has separately passed its scoped numerical
+and historical physical/renderer checks, while ordinary Action playback
+remains unqualified. Tall Trot requires independent qualification.
+Supported managed animation/export, target-engine and other-asset regression,
+continuous visual/normal quality, and consolidated owner visual acceptance
+remain open. Managed v17 animation/export remain disabled, v16 assets are
+unchanged, [#413](https://github.com/jhodges0845/Asset-Assistant/issues/413)
+remains open, and no alpha release is approved.
