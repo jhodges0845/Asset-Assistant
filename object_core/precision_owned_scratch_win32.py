@@ -53,6 +53,17 @@ class _TokenUser(ctypes.Structure):
     _fields_ = [("sid", _PTR), ("attributes", _DWORD)]
 
 
+def _equivalent_atomic_file_acl(layout: str, actual: str, expected: str) -> bool:
+    """Accept only equivalent auto-inheritance bookkeeping; never extra ACEs."""
+    if actual == expected:
+        return True
+    # Windows can mark a completed auto-inheritance operation as AI or omit
+    # that control bit while retaining the exact inherited owner-only ACE.
+    # Exact canonical owner + every ACE must still match.
+    return (layout == "atomic_file" and "D:(" in expected and
+            actual == expected.replace("D:(", "D:AI(", 1))
+
+
 class _PrivateAcl:
     """Trusted per-current-user owner and DACL, not a caller-provided SID."""
 
@@ -87,6 +98,21 @@ class _PrivateAcl:
         self.get_security = bind(advapi, "GetSecurityInfo",
                                  [_HANDLE, ctypes.c_int, _DWORD, _PTR, _PTR, _PTR,
                                   _PTR, ctypes.POINTER(_PTR)], _DWORD)
+        self.get_owner = bind(advapi, "GetSecurityDescriptorOwner",
+                              [_PTR, ctypes.POINTER(_PTR), ctypes.POINTER(_BOOL)], _BOOL)
+        self.get_dacl = bind(advapi, "GetSecurityDescriptorDacl",
+                             [_PTR, ctypes.POINTER(_BOOL), ctypes.POINTER(_PTR),
+                              ctypes.POINTER(_BOOL)], _BOOL)
+        self.get_control = bind(advapi, "GetSecurityDescriptorControl",
+                                [_PTR, ctypes.POINTER(wintypes.USHORT),
+                                 ctypes.POINTER(_DWORD)], _BOOL)
+        self.equal_sid = bind(advapi, "EqualSid", [_PTR, _PTR], _BOOL)
+        self.valid_sid = bind(advapi, "IsValidSid", [_PTR], _BOOL)
+        self.sid_length = bind(advapi, "GetLengthSid", [_PTR], _DWORD)
+        self.get_acl_info = bind(advapi, "GetAclInformation",
+                                 [_PTR, _PTR, _DWORD, ctypes.c_int], _BOOL)
+        self.get_ace = bind(advapi, "GetAce",
+                            [_PTR, _DWORD, ctypes.POINTER(_PTR)], _BOOL)
         self.create = bind(ntdll, "NtCreateFile", [
             ctypes.POINTER(_HANDLE), _DWORD, ctypes.POINTER(_ObjectAttributes),
             ctypes.POINTER(_IoStatusBlock), _PTR, _DWORD, _DWORD, _DWORD, _DWORD,
@@ -140,6 +166,42 @@ class _PrivateAcl:
         finally:
             self.release(string)
 
+    def _atomic_acl_observation(self, descriptor: _PTR) -> str:
+        """Sanitized failure diagnostics: no SID bytes, names or filesystem paths."""
+        expected_owner, actual_owner = _PTR(), _PTR()
+        owner_defaulted = _BOOL()
+        for sd, output in ((self.descriptor, expected_owner), (descriptor, actual_owner)):
+            _Api.check(self.get_owner(sd, ctypes.byref(output), ctypes.byref(owner_defaulted)),
+                       "Inspect ACL owner")
+        control, revision = wintypes.USHORT(), _DWORD()
+        _Api.check(self.get_control(descriptor, ctypes.byref(control), ctypes.byref(revision)),
+                   "Inspect ACL control")
+        present, defaulted, acl = _BOOL(), _BOOL(), _PTR()
+        _Api.check(self.get_dacl(descriptor, ctypes.byref(present), ctypes.byref(acl),
+                                ctypes.byref(defaulted)), "Inspect ACL entries")
+        owner_equal = bool(expected_owner and actual_owner and self.equal_sid(expected_owner, actual_owner))
+        if not present.value or not acl:
+            return f"owner_equal={owner_equal}, control=0x{control.value:04x}, ace_count=0, dacl_present={bool(present.value)}"
+        info = (_DWORD * 3)()  # ACL_SIZE_INFORMATION
+        _Api.check(self.get_acl_info(acl, ctypes.byref(info), ctypes.sizeof(info), 2),
+                   "Inspect ACL entry count")
+        count = int(info[0])
+        if count != 1:
+            return f"owner_equal={owner_equal}, control=0x{control.value:04x}, ace_count={count}"
+        ace = _PTR()
+        _Api.check(self.get_ace(acl, 0, ctypes.byref(ace)), "Inspect sole ACL entry")
+        header = ctypes.string_at(ace, 4)
+        typ, flags = header[0], header[1]
+        size = int.from_bytes(header[2:4], "little")
+        if typ != 0 or size < 16:
+            return f"owner_equal={owner_equal}, control=0x{control.value:04x}, ace_count=1, ace_type={typ}, ace_flags=0x{flags:02x}, ace_mask=unavailable, sid_equal=False"
+        mask = int.from_bytes(ctypes.string_at(ace.value + 4, 4), "little")
+        sid = _PTR(ace.value + 8)
+        sid_equal = bool(self.valid_sid(sid) and self.sid_length(sid) <= size - 8 and
+                         self.equal_sid(sid, expected_owner))
+        return (f"owner_equal={owner_equal}, control=0x{control.value:04x}, ace_count=1, "
+                f"ace_type={typ}, ace_flags=0x{flags:02x}, ace_mask=0x{mask:08x}, sid_equal={sid_equal}")
+
     def verify(self, handle: int) -> None:
         descriptor = _PTR()
         status = self.get_security(handle, 1, _SECURITY_INFORMATION,
@@ -149,8 +211,14 @@ class _PrivateAcl:
         try:
             # Both strings use Windows' canonical SDDL on the exact owner
             # and DACL; equality includes protected flag, SID and every ACE.
-            if self.canonical(descriptor) != self.expected:
-                raise FileSafetyError("Owned scratch ACL does not match exactly")
+            if not _equivalent_atomic_file_acl(self.layout, self.canonical(descriptor), self.expected):
+                detail = ""
+                if self.layout == "atomic_file":
+                    try:
+                        detail = "; " + self._atomic_acl_observation(descriptor)
+                    except (OSError, ValueError):
+                        detail = "; ACL diagnostic unavailable"
+                raise FileSafetyError("Owned scratch ACL does not match exactly" + detail)
         finally:
             self.release(descriptor)
 

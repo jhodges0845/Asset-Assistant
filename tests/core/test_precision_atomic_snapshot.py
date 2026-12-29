@@ -113,14 +113,14 @@ class AtomicTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(any("Reparse point" in m or "Cannot open protected path" in m for m in error),error)
         self.assertEqual((BASE/(root.name+"-junction-target")/"sentinel").read_bytes(),b"unrelated")
-    def test_wrong_acl_refused(self):
+    def wrong_acl(self,descriptor):
         def inject(lease,*args):
             path=lease.root/"snapshot-output"/"snapshot.blend"
             adv=ctypes.WinDLL("advapi32",use_last_error=True);kernel=ctypes.WinDLL("kernel32",use_last_error=True)
             convert=adv.ConvertStringSecurityDescriptorToSecurityDescriptorW
             convert.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,ctypes.POINTER(ctypes.c_void_p),ctypes.c_void_p];convert.restype=wintypes.BOOL
             sd=ctypes.c_void_p()
-            self.assertTrue(convert("D:P(A;;FA;;;OW)(A;;GR;;;WD)",1,ctypes.byref(sd),None))
+            self.assertTrue(convert(descriptor,1,ctypes.byref(sd),None))
             setter=adv.SetFileSecurityW;setter.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,ctypes.c_void_p];setter.restype=wintypes.BOOL
             try:self.assertTrue(setter(str(path),0x80000004,sd),ctypes.get_last_error())
             finally:
@@ -129,6 +129,19 @@ class AtomicTests(unittest.TestCase):
         result,audit,root,error=self.run_mode("success",inject)
         self.assertIsNone(result)
         self.assertTrue(any("ACL" in m or "Cannot open protected path" in m for m in error),error)
+        self.assertTrue(any("owner_equal=" in m and "ace_count=" in m and "control=0x" in m for m in error),error)
+        self.assertFalse(any("S-1-" in m for m in error),error)
+        return error
+    def test_wrong_acl_refused(self):
+        error=self.wrong_acl("D:P(A;;FA;;;OW)(A;;GR;;;WD)")
+        self.assertTrue(any("ace_count=2" in m for m in error),error)
+
+    def test_wrong_single_ace_reports_safe_fields(self):
+        error=self.wrong_acl("D:P(A;;FA;;;OW)")
+        self.assertTrue(any("ace_count=1" in m and "ace_type=0" in m and
+                            "ace_flags=0x" in m and "ace_mask=0x" in m and
+                            "sid_equal=False" in m for m in error),error)
+
     def test_unqueryable_job_capture_refusal(self):
         def inject(lease,*args):
             api=lease._output_job[0]
@@ -175,6 +188,26 @@ class AtomicTests(unittest.TestCase):
                     lease.close()
             self.assertTrue(root.exists())
             self.assertTrue((root/"snapshot-output").is_dir())
+
+class AtomicAclEquivalenceTests(unittest.TestCase):
+    def test_only_matching_inherited_ace_control_bookkeeping(self):
+        from object_core.precision_owned_scratch_win32 import _equivalent_atomic_file_acl
+        expected="O:S-1-5-21-100D:(A;ID;FA;;;S-1-5-21-100)"
+        equivalent=expected.replace("D:(","D:AI(")
+        self.assertTrue(_equivalent_atomic_file_acl("atomic_file",expected,expected))
+        self.assertTrue(_equivalent_atomic_file_acl("atomic_file",equivalent,expected))
+        self.assertFalse(_equivalent_atomic_file_acl("fixed",equivalent,expected))
+        self.assertFalse(_equivalent_atomic_file_acl("atomic_directory",equivalent,expected))
+        for adverse in (equivalent.replace("O:S-1-5-21-100","O:BA"),
+                        equivalent.replace(";;;S-1-5-21-100)",";;;WD)"),
+                        equivalent.replace(";FA;",";FR;"),
+                        equivalent.replace(";ID;",";OI;"),
+                        equivalent.replace("D:AI","D:PAI"),
+                        equivalent.replace("D:AI","D:ARAI"),
+                        equivalent+"(A;;FR;;;WD)",
+                        "O:S-1-5-21-100D:NO_ACCESS_CONTROL"):
+            with self.subTest(adverse=adverse):
+                self.assertFalse(_equivalent_atomic_file_acl("atomic_file",adverse,expected))
 
 class ReceiptTests(unittest.TestCase):
     def test_independent_receipt_and_invalid_output(self):
