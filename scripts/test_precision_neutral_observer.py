@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Actual Blender-only read-only neutral observer tests in a disposable scene.
+
+Run in a fresh background Blender with --factory-startup --disable-autoexec.
+Never run this script in an artist's current interactive session.
+"""
+import sys
+sys.dont_write_bytecode = True
+
+from pathlib import Path
+import hashlib
+import json
+import struct
+import bpy
+import bmesh
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import blender_adapter
+from blender_adapter.precision_neutral_observer import (
+    NeutralObservationError, observe_neutral_preview,
+)
+from blender_adapter.targets import recipe_export_issues
+
+assert bpy.app.background
+# This process is an explicitly isolated disposable factory scene.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+blender_adapter.register()
+
+
+def fresh(preset="standard"):
+    # Remove only objects and actions created inside this test process.
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+    scene = bpy.context.scene
+    scene.render.fps = 24
+    scene.render.fps_base = 1
+    scene.unit_settings.scale_length = 1
+    scene.frame_set(1)
+    scene.cursor.location = (0, 0, 0)
+    settings = scene.humanoid_settings
+    settings.object_type = "quadruped_v17_preview"
+    settings.quadruped_v17_preview_body_preset = preset
+    assert bpy.ops.humanoid.generate_blockout() == {"FINISHED"}
+    root = settings.target
+    assert bpy.ops.humanoid.add_basic_rig() == {"FINISHED"}
+    body, = (obj for obj in root.children if obj.type == "MESH")
+    rig, = (obj for obj in root.children if obj.type == "ARMATURE")
+    bpy.context.view_layer.update()
+    return root, body, rig, scene
+
+
+def state():
+    """Independent before/after readback including identity/content/selection."""
+    rows = []
+    for obj in sorted(bpy.data.objects, key=lambda item: item.name):
+        row = [obj.name, obj.as_pointer(), obj.type, obj.select_get(),
+               obj.parent.name if obj.parent else None,
+               [(key, repr(obj[key])) for key in sorted(obj.keys())],
+               [tuple(line) for line in obj.matrix_basis],
+               [tuple(line) for line in obj.matrix_world],
+               [(col.name, col.as_pointer()) for col in obj.users_collection],
+               obj.animation_data.action.as_pointer()
+               if obj.animation_data and obj.animation_data.action else None]
+        if obj.type == "MESH":
+            row.extend([obj.data.as_pointer(),
+                        [tuple(v.co) for v in obj.data.vertices],
+                        [tuple(p.vertices) for p in obj.data.polygons],
+                        [[(g.group, g.weight) for g in v.groups] for v in obj.data.vertices],
+                        [(u.name, [tuple(e.uv) for e in u.data]) for u in obj.data.uv_layers],
+                        [(m.name, m.type, m.show_viewport, m.show_render) for m in obj.modifiers]])
+        if obj.type == "ARMATURE":
+            row.extend([obj.data.as_pointer(),
+                        [(b.name, b.use_deform, [tuple(m) for m in b.matrix_local])
+                         for b in obj.data.bones],
+                        [(b.name, [tuple(m) for m in b.matrix_basis]) for b in obj.pose.bones]])
+        rows.append(row)
+    actions = []
+    for action in bpy.data.actions:
+        channels = []
+        for layer in action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    for curve in bag.fcurves:
+                        channels.append((curve.data_path, curve.array_index,
+                                         [(tuple(key.co), tuple(key.handle_left),
+                                           tuple(key.handle_right)) for key in curve.keyframe_points]))
+        actions.append((action.name, action.as_pointer(), action.users,
+                        len(action.slots), channels))
+    return hashlib.sha256(repr((rows, actions, bpy.context.scene.frame_current,
+                                bpy.context.view_layer.objects.active.as_pointer()
+                                if bpy.context.view_layer.objects.active else None)).encode()).hexdigest()
+
+
+def rejected(root, scene):
+    before = state()
+    try:
+        observe_neutral_preview(root, scene)
+    except (NeutralObservationError, ValueError):
+        pass
+    else:
+        raise AssertionError("Edited or unsupported fixture was accepted")
+    assert state() == before, "Observer mutated rejected scene"
+
+
+try:
+    root, body, rig, scene = fresh()
+    before = state()
+    first = observe_neutral_preview(root, scene)
+    second = observe_neutral_preview(root, scene)
+    assert first == second and state() == before
+    assert recipe_export_issues(root)[0].status == "ERROR"
+    assert not bpy.ops.humanoid.export_asset.poll()
+    assert not bpy.ops.humanoid.select_animation_clip.poll()
+    digest = [first.recipe_sha256, first.content_sha256, first.ownership_sha256]
+    assert all(len(item) == 64 for item in digest)
+    print("untouched and repeated: PASS")
+
+    root, body, rig, scene = fresh()
+    before = state()
+    assert observe_neutral_preview(root, scene) == first and state() == before
+    print("independent fresh generation observation: PASS")
+
+    root, body, rig, scene = fresh("compact")
+    before = state()
+    compact = observe_neutral_preview(root, scene)
+    assert compact.recipe_sha256 != first.recipe_sha256 and state() == before
+    print("separate Compact neutral observation: PASS")
+
+    root, body, rig, scene = fresh()
+    body.data.vertices[0].co.x += 0.001
+    rejected(root, scene)
+    print("edited vertex: PASS")
+
+    root, body, rig, scene = fresh()
+    vertex = next(vertex for vertex in body.data.vertices if vertex.groups)
+    group = body.vertex_groups[vertex.groups[0].group]
+    group.add([vertex.index], 0.25 if vertex.groups[0].weight != 0.25 else 0.75, "REPLACE")
+    rejected(root, scene)
+    print("edited weights: PASS")
+
+    root, body, rig, scene = fresh()
+    vertex = next(v for v in body.data.vertices if any(0.01 < g.weight < 0.5 for g in v.groups))
+    influence = next(g for g in vertex.groups if 0.01 < g.weight < 0.5)
+    raw = struct.unpack("<I", struct.pack("<f", influence.weight))[0]
+    tiny = struct.unpack("<f", struct.pack("<I", raw + 1))[0]
+    assert 0 < tiny - influence.weight < 1e-7
+    body.vertex_groups[influence.group].add([vertex.index], tiny, "REPLACE")
+    rejected(root, scene)
+    print("one-ULP weight edit: PASS")
+
+    root, body, rig, scene = fresh()
+    mesh = bmesh.new()
+    mesh.from_mesh(body.data)
+    mesh.faces.ensure_lookup_table()
+    bmesh.ops.delete(mesh, geom=[mesh.faces[0]], context="FACES_ONLY")
+    mesh.to_mesh(body.data)
+    mesh.free()
+    rejected(root, scene)
+    print("edited topology: PASS")
+
+    root, body, rig, scene = fresh()
+    body.data.uv_layers[0].data[0].uv.x += 0.01
+    rejected(root, scene)
+    print("edited UV: PASS")
+
+    root, body, rig, scene = fresh()
+    body.modifiers[0].show_viewport = False
+    rejected(root, scene)
+    assert not body.modifiers[0].show_viewport
+    print("disabled modifier: PASS")
+
+    root, body, rig, scene = fresh()
+    rig.pose.bones[0].location.x += 0.01
+    rejected(root, scene)
+    assert rig.pose.bones[0].location.x != 0
+    print("edited pose: PASS")
+
+    root, body, rig, scene = fresh()
+    rig.data.bones[0].use_deform = False
+    rejected(root, scene)
+    print("edited rig: PASS")
+
+    root, body, rig, scene = fresh()
+    action = bpy.data.actions.new("Artist")
+    slot = action.slots.new("OBJECT", "Artist")
+    layer = action.layers.new("Artist Layer")
+    strip = layer.strips.new(type="KEYFRAME")
+    bag = strip.channelbag(slot, ensure=True)
+    curve = bag.fcurves.new("location", index=0)
+    curve.keyframe_points.insert(1, 0.125)
+    curve.keyframe_points.insert(8, 0.25)
+    rig.animation_data_create()
+    rig.animation_data.action = action
+    rig.animation_data.action_slot = slot
+    rejected(root, scene)
+    assert rig.animation_data.action == action
+    assert rig.animation_data.action_slot == slot
+    print("artist action preserved: PASS")
+
+    root, body, rig, scene = fresh()
+    extra = bpy.data.objects.new("Unrelated", None)
+    scene.collection.objects.link(extra)
+    rejected(root, scene)
+    print("extra object: PASS")
+
+    root, body, rig, scene = fresh()
+    extra = body.copy()
+    scene.collection.objects.link(extra)
+    rejected(root, scene)
+    print("duplicate mesh: PASS")
+
+    root, body, rig, scene = fresh()
+    root["object_type"] = "quadruped"
+    rejected(root, scene)
+    print("unsupported provider: PASS")
+    print("PRECISION_NEUTRAL_OBSERVER_PASS", json.dumps({"cases": 15, "digests": digest, "compact_recipe": compact.recipe_sha256}))
+finally:
+    blender_adapter.unregister()
