@@ -103,12 +103,16 @@ class PrecisionCompanionDispatchTests(unittest.TestCase):
     def test_real_installed_bytes_and_tampered_file(self):
         # New synthetic fixture root only; the verifier returns immutable
         # bytes, so no backend can accidentally reopen an unchecked path.
-        with tempfile.TemporaryDirectory() as root:
-            folder = Path(root) / "walk"
+        parent = Path(tempfile.gettempdir()).resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix="precision-dispatch-test-", dir=parent) as root:
+            base = Path(root).resolve(strict=True)
+            self.assertEqual(base.parent, parent)
+            self.assertTrue(base.name.startswith("precision-dispatch-test-"))
+            folder = base / "walk"
             folder.mkdir()
             source = folder / "fixture.bin"
             source.write_bytes(self.data)
-            binding = replace(self.binding, resource_root=Path(root))
+            binding = replace(self.binding, resource_root=base)
             with patch.object(dispatch, "_INSTALLED_BINDING", binding):
                 result = dispatch.prepare_experimental_companion(
                     "walk", self.identity, dispatch.CompanionBackend.STORED_ACTION)
