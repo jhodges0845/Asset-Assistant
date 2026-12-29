@@ -43,8 +43,9 @@ work in [#413](https://github.com/jhodges0845/Asset-Assistant/issues/413).
 ## Standard Walk playback checkpoint (2026-12-28)
 
 One private Standard Walk Action at 24 fps has now passed the following
-engineering checks on the standard v17 preset. These Walk results do not qualify any other body/gait combination by
-inference. The separately tested Standard Trot is recorded below.
+engineering checks on the standard v17 preset. These Walk results do not
+qualify any other body/gait combination by inference. The separately tested
+Standard Trot is recorded below.
 
 - The saved and reopened Action retained 308 free-handle Bézier curves and
   313,621 scalar keys exactly. Its 517 frozen phase samples passed the native
