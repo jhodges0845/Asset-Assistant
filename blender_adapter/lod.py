@@ -4,7 +4,7 @@ from dataclasses import dataclass, asdict
 import json
 from hashlib import sha256
 import bpy
-from .core_gateway import plan_lods, LODLevel
+from .core_gateway import plan_lods, LODLevel, validate_cuboid_lod_budget, CUBOID_MIN_TRIANGLES
 
 
 def _signature(obj):
@@ -61,6 +61,18 @@ def _triangles(mesh):
     return len(mesh.loop_triangles)
 
 
+def _validate_static_cuboid_budget(source, budgets):
+    """Apply the geometric lower bound only when a budget is below 12."""
+    budgets = tuple(budgets)
+    if not any(budget < CUBOID_MIN_TRIANGLES for budget in budgets):
+        return
+    mesh = source.data
+    mesh.calc_loop_triangles()
+    validate_cuboid_lod_budget(
+        [tuple(vertex.co) for vertex in mesh.vertices],
+        [tuple(triangle.vertices) for triangle in mesh.loop_triangles], budgets)
+
+
 @dataclass
 class StaticLODPreview:
     source: object
@@ -108,6 +120,10 @@ class StaticLODPreview:
             _validate_source(obj)
         if tuple(_signature(obj) for obj in self.objects) != self.preview_signatures:
             raise ValueError("Preview changed; preserve the edits separately and rebuild before applying")
+        _validate_static_cuboid_budget(
+            self.source,
+            tuple(level.triangle_budget for level in self.levels) +
+            tuple(_triangles(obj.data) for obj in self.objects))
 
     def apply(self):
         self.validate_apply()
@@ -154,6 +170,7 @@ def preview_static_lods(source, scene, ratios=(.5, .25)):
     _validate_source(source)
     signature = _signature(source)
     levels = plan_lods(_triangles(source.data), ratios)
+    _validate_static_cuboid_budget(source, (level.triangle_budget for level in levels))
     collection = bpy.data.collections.new(source.name + ' LOD Preview')
     collection['asset_assistant_lod_state'] = 'PREVIEW'
     scene.collection.children.link(collection)
@@ -190,8 +207,10 @@ def preview_static_lods(source, scene, ratios=(.5, .25)):
             from .validation import inspect_objects
             if inspect_objects([obj], require_manifold_geometry=False).invalid_meshes:
                 raise ValueError("LOD reduction produced invalid geometry")
-            if _triangles(reduced) > level.triangle_budget:
+            reduced_count = _triangles(reduced)
+            if reduced_count > level.triangle_budget:
                 raise ValueError("LOD reduction could not meet the requested triangle budget")
+            _validate_static_cuboid_budget(source, (reduced_count,))
             if len(reduced.uv_layers) != len(source.data.uv_layers) or tuple(reduced.materials) != tuple(slot.material for slot in source.material_slots):
                 raise ValueError("LOD reduction did not preserve UV layers and material slots")
             obj['asset_assistant_lod_level'] = level.index

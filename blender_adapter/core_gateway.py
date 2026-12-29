@@ -74,3 +74,5 @@ request_from_json = _modify_exchange.request_from_json
 _lod = import_module(_core_name + '.lod')
 plan_lods = _lod.plan_lods
 LODLevel = _lod.LODLevel
+validate_cuboid_lod_budget = _lod.validate_cuboid_lod_budget
+CUBOID_MIN_TRIANGLES = _lod.CUBOID_MIN_TRIANGLES
