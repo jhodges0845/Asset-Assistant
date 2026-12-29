@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import json
 import bpy
-from .lod import _signature, _validate_source, _triangles
+from .lod import _signature, _validate_source, _triangles, _validate_static_cuboid_budget
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,8 @@ def _member_levels(collection, scene):
             count = _triangles(obj.data)
             if level['index'] != index or count > level['triangle_budget']:
                 raise ValueError('LOD level ordering or triangle budget changed')
+            if not skin:
+                _validate_static_cuboid_budget(source, (level['triangle_budget'], count))
             result.append(LODExportLevel(index, (obj,), rigs, count))
         return tuple(result)
     except (KeyError, TypeError, AttributeError, ReferenceError, json.JSONDecodeError) as exc:

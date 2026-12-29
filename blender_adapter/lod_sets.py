@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 import bpy
 from .core_gateway import plan_lods
-from .lod import _validate_source, _triangles, preview_static_lods, recover_static_lod_preview
+from .lod import (_validate_source, _triangles, _validate_static_cuboid_budget,
+                  preview_static_lods, recover_static_lod_preview)
 
 
 @dataclass
@@ -68,7 +69,8 @@ def preview_static_lod_set(sources, scene, ratios=(.5, .25)):
         _validate_source(source)
         if scene.objects.get(source.name) != source:
             raise ValueError('Every LOD source must belong to the active scene')
-        plan_lods(_triangles(source.data), ratios)
+        levels = plan_lods(_triangles(source.data), ratios)
+        _validate_static_cuboid_budget(source, (level.triangle_budget for level in levels))
     previews = []
     record = None
     try:

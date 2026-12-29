@@ -1,5 +1,19 @@
 # LOD workflow implementation
 
+## Exact rectangular cuboid reduction limit
+
+A closed rectangular cuboid needs at least twelve triangles to cover its six
+flat faces. Static previews now refuse budgets or actual reduced counts below
+that bound when the source is geometrically proved to be a rectangular cuboid;
+an already minimal Box should retain LOD0. No unchanged mesh is presented as a
+successful reduction, and the requested ratios are not silently changed.
+Previously generated invalid cuboid previews can still be cancelled, but
+cannot be applied or exported as LOD bundles. Original static Box export is
+unchanged. The guard is exact and geometric (not a provider/name check);
+other static geometry still needs the existing explicit quality inspection and
+owner acceptance. Use a genuinely reducible detailed static mesh such as Rock
+for the reduction/export exercise.
+
 ## Current asset source selection (2026-12-15; implemented in #401 for #399)
 
 The Static LOD Preview dialog resolves the current managed asset's base meshes
