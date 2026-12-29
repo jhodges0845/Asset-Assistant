@@ -63,11 +63,51 @@ the other five body/gait combinations for interpolated playback.
   passed the 517 phase-aligned raw skin comparisons. Godot 4.8's default 30 Hz
   import resampled the tracks and failed the 0.001 cm skin gate. One explicit
   3200 Hz diagnostic passed all 517 sampled renderer-backed skin comparisons
-  and the loop (maximum observed skin error 0.000183 cm). Continuous
-  transport/renderer error qualification is still open; this is not a supported
-  shipping import profile or a completed export gate.
+  and the loop (maximum observed skin error 0.000183 cm). This was a sampled
+  diagnostic only; the default import is still unqualified.
 
 The private engineering Action is not available from Generate/Animate in the
 preview. Managed animation and engine/LOD export remain deliberately disabled;
 remaining gait playback, supported target import, and consolidated visual
 acceptance must still pass before alpha. No change to the v16 workflow.
+
+## Standard Walk private scalar transport checkpoint (2026-12-28)
+
+A separate private engineering operator reproduced the exact Standard Walk
+Action on a freshly generated and rigged v17 standard preset. Guarded
+selection, save/reopen, neutral detachment and reselection passed; unsupported
+recipes, edited geometry/keys and artist-owned Actions were refused. The
+normal preview animation and export operators remain disabled.
+
+A fresh stock Blender GLB export from the saved/reopened private Action,
+using a temporary export copy with zero time origin, produced byte-identical
+raw fixture data: all 99 accessors and 88 cubic-spline motion channels.
+Deterministic balanced 16-bit normalized weights recomputed from those new
+bytes also reproduced the previously qualified transport fixture exactly:
+all 14,032 exported vertex weight rows retained their influence IDs and summed
+to 65,535 in integer representation. The original Blender mesh and Action were
+not modified.
+
+An explicit private Godot 4.8 scalar companion evaluates the source timeline
+without stock key resampling and performs skin position calculations in binary64,
+with a final binary32 position conversion. For this exact standard Walk fixture:
+
+- All 37 exact-law and 517 native phase-aligned actual renderer skin comparisons
+  passed; largest observed native comparison error was below 0.000022 cm.
+  The start/end mesh and repeated loop matched exactly.
+- Directed continuous positional proof covered all 13,036 endpoints and 13,035
+  intervals for one period. The transport upper bound is 0.000105 cm (below the
+  frozen 0.0002 cm allowance); combined with the previously certified law and
+  lookup bounds it is below 0.000873 cm, within the unchanged 0.001 cm gate.
+- The freshly exported byte-identical fixture passed an actual renderer smoke at
+  the prior near-end lookup failure phase and the loop. Positions, source
+  topology, UVs, influence rows, materials and the encoded normal/tangent
+  representation were verified; continuous appearance/normal quality is not
+  established by the positional proof.
+
+This qualifies the exact private Standard Walk engineering fixture, not
+ordinary stock GLB playback, a supported managed export option, arbitrary
+shapes or the remaining five gait/preset combinations. The scalar renderer
+companion is not the stock Godot AnimationPlayer workflow. Managed v17 animation
+and export remain disabled, and owner visual acceptance and issue #413 remain
+open. No change to existing v16 assets.
