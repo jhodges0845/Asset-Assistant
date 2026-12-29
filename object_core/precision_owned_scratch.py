@@ -25,7 +25,9 @@ from .precision_fixture_registry import Fixture
 from .precision_package_io import VerifiedResource, _inventory, _check_entries
 from .precision_worker_contract import (
     TrustedWorkerPolicy, ObservedRuntime, LaunchPlan, build_launch_plan,
-    ExitEvidence, ObservedOutput, validate_result,
+    ExitEvidence, ObservedOutput, validate_result, ObservedLiveSnapshot,
+    build_scalar_launch_plan, validate_scalar_request, validate_scalar_result,
+    SNAPSHOT_NAME,
 )
 from .precision_win32_io import (
     FileSafetyError, _Api, locked_directory, _READ, _DELETE,
@@ -98,6 +100,7 @@ class OwnedScratch:
         self._failed = False
         self._read_sealed = False
         self._plan: LaunchPlan | None = None
+        self._snapshot: ObservedLiveSnapshot | None = None
         self._output_job: tuple[_Win32, _OwnedHandle] | None = None
         self._output_process: _OwnedHandle | None = None
         self._output_pins: dict[str, tuple[int, str]] = {}
@@ -216,13 +219,32 @@ class OwnedScratch:
         bytes cannot supply paths/arguments; each B1 input is independently
         rehashed. No actual worker, real payload authorization or result file.
         """
+        return self._bind(policy, selected, observed, verified_inputs, None)
+
+    def bind_scalar(self, policy: TrustedWorkerPolicy, selected: Fixture,
+                    observed: ObservedRuntime,
+                    verified_inputs: tuple[VerifiedResource, ...],
+                    snapshot: ObservedLiveSnapshot) -> LaunchPlan:
+        """Stage v2 exact independent live bytes at the single fixed path."""
+        if type(snapshot) is not ObservedLiveSnapshot:
+            raise FileSafetyError("Missing independently observed scalar snapshot")
+        return self._bind(policy, selected, observed, verified_inputs, snapshot)
+
+    def _bind(self, policy: TrustedWorkerPolicy, selected: Fixture,
+              observed: ObservedRuntime, verified_inputs: tuple[VerifiedResource, ...],
+              snapshot: ObservedLiveSnapshot | None) -> LaunchPlan:
         self._require_live()
         if self._attempted:
             raise FileSafetyError("Owned scratch binding is one-shot")
         self._attempted = True
         try:
             self._verify()  # root must be empty before creating known layout
-            plan = build_launch_plan(policy, selected, observed, str(self.root))
+            if snapshot is None:
+                plan = build_launch_plan(policy, selected, observed, str(self.root))
+            else:
+                plan = build_scalar_launch_plan(policy, selected, observed,
+                                                str(self.root), snapshot)
+                validate_scalar_request(plan.request_bytes, plan, snapshot)
             inputs = _input_bytes(selected, verified_inputs)
             _, directories = _inventory(selected.resources)
             for name in _FIXED_DIRECTORIES:
@@ -230,6 +252,10 @@ class OwnedScratch:
             for name in sorted(directories, key=lambda item: (item.count("/"), item)):
                 self._child("inputs/" + name, True)
             self._file("request.json", plan.request_bytes)
+            if snapshot is not None:
+                self._child("extensions", True)
+                self._file("inputs/" + SNAPSHOT_NAME, snapshot.data)
+                self._snapshot = snapshot
             for name, data in sorted(inputs.items()):
                 self._file("inputs/" + name, data)
             self._verify()
@@ -246,6 +272,8 @@ class OwnedScratch:
             raise FileSafetyError("Scratch has no bound plan")
         try:
             self._verify()
+            if self._snapshot is not None:
+                validate_scalar_request(self._plan.request_bytes, self._plan, self._snapshot)
             return self._plan
         except BaseException:
             self._failed = True
@@ -444,7 +472,11 @@ class OwnedScratch:
                 raise FileSafetyError("Owned writer job no longer empty")
             observed = tuple(ObservedOutput(row.name, captured["outputs/" + row.name])
                              for row in plan.outputs)
-            validate_result(captured["result.json"], plan, evidence, observed)
+            if self._snapshot is None:
+                validate_result(captured["result.json"], plan, evidence, observed)
+            else:
+                validate_scalar_result(captured["result.json"], plan, evidence,
+                                       observed, self._snapshot)
             return observed
         except BaseException:
             self._failed = True

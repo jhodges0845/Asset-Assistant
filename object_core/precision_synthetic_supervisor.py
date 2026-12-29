@@ -22,7 +22,7 @@ import time
 
 from .precision_fixture_registry import _digest, _integer
 from .precision_win32_io import locked_directory, FileSafetyError
-from .precision_owned_job_win32 import _Win32, OwnedProcessError
+from .precision_owned_job_win32 import _Win32, _OwnedHandle, OwnedProcessError
 
 # Exact reviewed tests/core/precision_synthetic_worker_fixture.py. This pin
 # authorizes only this synthetic test script, not arbitrary Python source.
@@ -142,6 +142,81 @@ def _environment(policy: SyntheticPolicy) -> tuple[tuple[str, str], ...]:
     }.items(), key=lambda item: item[0].casefold()))
 
 
+def _monitor_owned(api: _Win32, job: _OwnedHandle, process: _OwnedHandle,
+                   readers: tuple[_OwnedHandle, _OwnedHandle], limits: SyntheticLimits,
+                   cancel: threading.Event | None, started: float) -> SyntheticResult:
+    """Bounded owned-job/pipe accounting; retained root handle is caller-owned."""
+    buffers = [bytearray(), bytearray()]
+    caps = [limits.stdout_bytes, limits.stderr_bytes]
+    eof = [False, False]
+    reason = "completed"
+    overflow = False
+    deadline = started + limits.wall_seconds
+    cpu_budget_ticks = limits.cpu_seconds * 10_000_000
+    while True:
+        for i, reader in enumerate(readers):
+            if eof[i]:
+                continue
+            chunk, eof[i] = api.pipe_chunk(reader)
+            available = min(caps[i] - len(buffers[i]),
+                            limits.total_pipe_bytes - sum(map(len, buffers)))
+            if len(chunk) > available:
+                buffers[i].extend(chunk[:available])
+                overflow = True
+                break
+            buffers[i].extend(chunk)
+        if overflow:
+            reason = "output-limit"
+            break
+        if cancel is not None and cancel.is_set():
+            reason = "cancelled"
+            break
+        if time.monotonic() >= deadline:
+            reason = "timeout"
+            break
+        # The OS job user-time limit is periodic/coarse. Independently
+        # poll total user+kernel time and stop at the configured
+        # budget. This is not a precise hard CPU cutoff: scheduling
+        # and accounting granularity may overshoot; final accounting
+        # always refuses any over-budget success.
+        observed = api.accounting(job)
+        if (observed.total_user_time < 0 or observed.total_kernel_time < 0):
+            raise OwnedProcessError("Invalid owned job CPU accounting")
+        if observed.total_user_time + observed.total_kernel_time >= cpu_budget_ticks:
+            reason = "cpu-limit"
+            break
+        if api.is_exited(process) and all(eof):
+            break
+        time.sleep(0.005)
+
+    if reason != "completed":
+        api.stop_job(job)
+    api.wait_exited(process, 3000)
+    code = api.code(process)
+    accounting = api.wait_empty(job)
+    peak = api.limits(job).peak_job_memory
+    if accounting.total_user_time < 0 or accounting.total_kernel_time < 0:
+        raise OwnedProcessError("Invalid final owned job CPU accounting")
+    cpu_over_budget = (
+        accounting.total_user_time + accounting.total_kernel_time > cpu_budget_ticks)
+    elapsed = time.monotonic() - started
+    if reason == "completed":
+        if cpu_over_budget:
+            reason = "cpu-limit"
+        elif peak > limits.memory_bytes:
+            reason = "memory-limit"
+        elif elapsed > limits.wall_seconds:
+            reason = "timeout"
+        elif code != 0:
+            reason = "exit-failure"
+    return SyntheticResult(
+        reason, code, bytes(buffers[0]), bytes(buffers[1]), overflow,
+        accounting.active_processes == 0, cpu_over_budget, elapsed,
+        accounting.total_user_time / 10_000_000,
+        accounting.total_kernel_time / 10_000_000,
+        peak, accounting.total_processes)
+
+
 def run_synthetic_worker(policy: SyntheticPolicy, mode: str,
                          limits: SyntheticLimits,
                          cancel: threading.Event | None = None) -> SyntheticResult:
@@ -205,78 +280,11 @@ def run_synthetic_worker(policy: SyntheticPolicy, mode: str,
             started = time.monotonic()
             api.resume_owned(thread)
             thread.close()
-            buffers = [bytearray(), bytearray()]
-            readers = [out_read, err_read]
-            caps = [limits.stdout_bytes, limits.stderr_bytes]
-            eof = [False, False]
-            reason = "completed"
-            overflow = False
-            deadline = started + limits.wall_seconds
-            cpu_budget_ticks = limits.cpu_seconds * 10_000_000
-            while True:
-                for i, reader in enumerate(readers):
-                    if eof[i]:
-                        continue
-                    chunk, eof[i] = api.pipe_chunk(reader)
-                    available = min(caps[i] - len(buffers[i]),
-                                    limits.total_pipe_bytes - sum(map(len, buffers)))
-                    if len(chunk) > available:
-                        buffers[i].extend(chunk[:available])
-                        overflow = True
-                        break
-                    buffers[i].extend(chunk)
-                if overflow:
-                    reason = "output-limit"
-                    break
-                if cancel is not None and cancel.is_set():
-                    reason = "cancelled"
-                    break
-                if time.monotonic() >= deadline:
-                    reason = "timeout"
-                    break
-                # The OS job user-time limit is periodic/coarse. Independently
-                # poll total user+kernel time and stop at the configured
-                # budget. This is not a precise hard CPU cutoff: scheduling
-                # and accounting granularity may overshoot; final accounting
-                # always refuses any over-budget success.
-                observed = api.accounting(job)
-                if (observed.total_user_time < 0 or observed.total_kernel_time < 0):
-                    raise OwnedProcessError("Invalid owned job CPU accounting")
-                if observed.total_user_time + observed.total_kernel_time >= cpu_budget_ticks:
-                    reason = "cpu-limit"
-                    break
-                if api.is_exited(process) and all(eof):
-                    break
-                time.sleep(0.005)
-
-            if reason != "completed":
-                api.stop_job(job)
-            api.wait_exited(process, 3000)
-            code = api.code(process)
+            result = _monitor_owned(api, job, process, (out_read, err_read),
+                                    limits, cancel, started)
             process.close()
-            accounting = api.wait_empty(job)
-            peak = api.limits(job).peak_job_memory
-            if accounting.total_user_time < 0 or accounting.total_kernel_time < 0:
-                raise OwnedProcessError("Invalid final owned job CPU accounting")
-            cpu_over_budget = (
-                accounting.total_user_time + accounting.total_kernel_time > cpu_budget_ticks)
-            elapsed = time.monotonic() - started
-            if reason == "completed":
-                if cpu_over_budget:
-                    reason = "cpu-limit"
-                elif peak > limits.memory_bytes:
-                    reason = "memory-limit"
-                elif elapsed > limits.wall_seconds:
-                    reason = "timeout"
-                elif code != 0:
-                    reason = "exit-failure"
             _empty_scratch(scratch)
-            return SyntheticResult(
-                reason, code, bytes(buffers[0]), bytes(buffers[1]), overflow,
-                accounting.active_processes == 0, cpu_over_budget, elapsed,
-                accounting.total_user_time / 10_000_000,
-                accounting.total_kernel_time / 10_000_000,
-                peak, accounting.total_processes)
+            return result
         except BaseException:
             # If the job assignment did not complete, our new root is still
             # suspended. After attachment, kill only the owned job.
