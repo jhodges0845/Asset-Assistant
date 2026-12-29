@@ -39,3 +39,35 @@ transport checks identified precision and resampling failures; those gates
 remain open. Managed animation and engine/LOD export for the v17 preview
 remain disabled. The existing v16 workflow is unchanged. Track remaining
 work in [#413](https://github.com/jhodges0845/Asset-Assistant/issues/413).
+
+## Standard Walk playback checkpoint (2026-12-28)
+
+One private Standard Walk Action at 24 fps has now passed the following
+engineering checks on the standard v17 preset. These results do not qualify
+the other five body/gait combinations for interpolated playback.
+
+- The saved and reopened Action retained 308 free-handle Bézier curves and
+  313,621 scalar keys exactly. Its 517 frozen phase samples passed the native
+  capture checks and independent evaluated-surface audit, with exact loop-end
+  mesh/transform parity, zero mesh folds or unwanted contacts, and maximum
+  stance-sole position error below 0.00002 cm.
+- The adaptive curves passed the continuous approximation enclosure and
+  15,419 independent dense native numerical samples. The maximum sampled
+  native-to-certified-curve skin error was 0.000021 cm, below the 0.0002 cm
+  numerical allowance. All 4,069 continuous physical corrective-motion
+  speed/acceleration interval checks and eight contact events passed. This is
+  a bound on the specified corrective quantities, not an assertion of exact
+  C1/C2 continuity for every stored bone channel.
+- Private stock GLB export of the same Action with its time origin normalized
+  to zero preserved the 88 cubic-spline translation/rotation channels and
+  passed the 517 phase-aligned raw skin comparisons. Godot 4.8's default 30 Hz
+  import resampled the tracks and failed the 0.001 cm skin gate. One explicit
+  3200 Hz diagnostic passed all 517 sampled renderer-backed skin comparisons
+  and the loop (maximum observed skin error 0.000183 cm). Continuous
+  transport/renderer error qualification is still open; this is not a supported
+  shipping import profile or a completed export gate.
+
+The private engineering Action is not available from Generate/Animate in the
+preview. Managed animation and engine/LOD export remain deliberately disabled;
+remaining gait playback, supported target import, and consolidated visual
+acceptance must still pass before alpha. No change to the v16 workflow.
