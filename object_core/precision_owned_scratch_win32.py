@@ -56,7 +56,8 @@ class _TokenUser(ctypes.Structure):
 class _PrivateAcl:
     """Trusted per-current-user owner and DACL, not a caller-provided SID."""
 
-    def __init__(self, stack: ExitStack) -> None:
+    def __init__(self, stack: ExitStack, *, layout: str = "fixed") -> None:
+        self.layout = layout
         if os.name != "nt":
             raise FileSafetyError("Owned scratch requires Windows local NTFS")
         advapi = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -108,7 +109,14 @@ class _PrivateAcl:
                 # Explicit owner and protected, single full-access allow ACE.
                 # No inherited or broad group ACE; each child gets this ACL
                 # at atomic creation. This is not isolation from the same SID.
-                source = f"O:{user}D:P(A;;FA;;;{user})"
+                if layout == "fixed":
+                    source = f"O:{user}D:P(A;;FA;;;{user})"
+                elif layout == "atomic_directory":
+                    source = f"O:{user}D:P(A;OICI;FA;;;{user})"
+                elif layout == "atomic_file":
+                    source = f"O:{user}D:(A;ID;FA;;;{user})"
+                else:
+                    raise FileSafetyError("Unknown private ACL layout")
                 self.descriptor = _PTR()
                 _Api.check(descriptor(source, 1, ctypes.byref(self.descriptor), None),
                            "Create owner-only protected ACL")
@@ -148,7 +156,7 @@ class _PrivateAcl:
 
     def create_relative(self, api: _Api, parent: int, path: Path,
                         directory: bool, volume: int) -> int:
-        name = _path(path.name)
+        name = ".cache" if self.layout == "atomic_directory" and directory and path.name == ".cache" else _path(path.name)
         if "/" in name:
             raise FileSafetyError("Owned name must be one relative component")
         encoded = name.encode("utf-16-le")

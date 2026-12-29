@@ -21,8 +21,11 @@ import threading
 import time
 
 from .precision_fixture_registry import _digest, _integer
+from .precision_worker_contract import WorkerLimits
 from .precision_win32_io import locked_directory, FileSafetyError
 from .precision_owned_job_win32 import _Win32, _OwnedHandle, OwnedProcessError
+from .precision_owned_job_guard import SoleOwnedRoot
+from .precision_system_root import verify_system_root
 
 # Exact reviewed tests/core/precision_synthetic_worker_fixture.py. This pin
 # authorizes only this synthetic test script, not arbitrary Python source.
@@ -143,8 +146,10 @@ def _environment(policy: SyntheticPolicy) -> tuple[tuple[str, str], ...]:
 
 
 def _monitor_owned(api: _Win32, job: _OwnedHandle, process: _OwnedHandle,
-                   readers: tuple[_OwnedHandle, _OwnedHandle], limits: SyntheticLimits,
-                   cancel: threading.Event | None, started: float) -> SyntheticResult:
+                   readers: tuple[_OwnedHandle, _OwnedHandle],
+                   limits: SyntheticLimits | WorkerLimits,
+                   cancel: threading.Event | None, started: float,
+                   sole: SoleOwnedRoot | None = None) -> SyntheticResult:
     """Bounded owned-job/pipe accounting; retained root handle is caller-owned."""
     buffers = [bytearray(), bytearray()]
     caps = [limits.stdout_bytes, limits.stderr_bytes]
@@ -180,6 +185,8 @@ def _monitor_owned(api: _Win32, job: _OwnedHandle, process: _OwnedHandle,
         # and accounting granularity may overshoot; final accounting
         # always refuses any over-budget success.
         observed = api.accounting(job)
+        if sole is not None:
+            sole.observe(observed)
         if (observed.total_user_time < 0 or observed.total_kernel_time < 0):
             raise OwnedProcessError("Invalid owned job CPU accounting")
         if observed.total_user_time + observed.total_kernel_time >= cpu_budget_ticks:
@@ -194,6 +201,8 @@ def _monitor_owned(api: _Win32, job: _OwnedHandle, process: _OwnedHandle,
     api.wait_exited(process, 3000)
     code = api.code(process)
     accounting = api.wait_empty(job)
+    if sole is not None:
+        sole.finish(accounting, completed=(reason == "completed" and code == 0))
     peak = api.limits(job).peak_job_memory
     if accounting.total_user_time < 0 or accounting.total_kernel_time < 0:
         raise OwnedProcessError("Invalid final owned job CPU accounting")
@@ -250,7 +259,8 @@ def run_synthetic_worker(policy: SyntheticPolicy, mode: str,
                         64 * 1024 * 1024, stack)
             _verify_pin(_path(policy.script), _SYNTHETIC_SCRIPT_SHA, 64 * 1024, stack)
             _, scratch = locked_directory(policy.scratch, stack)
-            locked_directory(policy.system_root, stack)
+            verify_system_root(api, _environment(policy),
+                               str(_path(policy.executable).parent), stack)
             _empty_scratch(scratch)
         except FileSafetyError as exc:
             raise OwnedProcessError("Cannot establish synthetic path safety") from exc
@@ -275,13 +285,14 @@ def run_synthetic_worker(policy: SyntheticPolicy, mode: str,
             err_write.close()
             api.attach_before_resume(job, process, policy.executable)
             attached = True
+            sole = SoleOwnedRoot(api, job, process)
             if cancel is not None and cancel.is_set():
                 raise OwnedProcessError("Synthetic run cancelled before resume")
             started = time.monotonic()
             api.resume_owned(thread)
             thread.close()
             result = _monitor_owned(api, job, process, (out_read, err_read),
-                                    limits, cancel, started)
+                                    limits, cancel, started, sole=sole)
             process.close()
             _empty_scratch(scratch)
             return result
