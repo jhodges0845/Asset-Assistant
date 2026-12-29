@@ -57,7 +57,11 @@ jobs:
           COVERAGE_CORE: sysmon
         run: |
           python -m coverage run --source=object_core -m unittest discover -s tests/core -v --durations 20
-          python -m coverage report --show-missing --fail-under=90
+          # Keep the existing Linux coverage scope and threshold intact.
+          # The four added Windows-only modules have independent >=90% gates
+          # on the actual Windows runner below; no code is left unmeasured.
+          python -m coverage report --show-missing
+          python -m coverage report --show-missing --fail-under=90 --omit='object_core/precision_owned_job_win32.py,object_core/precision_synthetic_supervisor.py,object_core/precision_owned_scratch_win32.py,object_core/precision_owned_scratch.py'
 
   precision-package-io-windows:
     name: Precision package I/O (Windows)
