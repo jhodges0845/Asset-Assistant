@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import ctypes
+from ctypes import wintypes
 import hashlib
 import hmac
 import os
@@ -23,9 +25,14 @@ from .precision_fixture_registry import Fixture
 from .precision_package_io import VerifiedResource, _inventory, _check_entries
 from .precision_worker_contract import (
     TrustedWorkerPolicy, ObservedRuntime, LaunchPlan, build_launch_plan,
+    ExitEvidence, ObservedOutput, validate_result,
 )
-from .precision_win32_io import FileSafetyError, _Api, locked_directory
+from .precision_win32_io import (
+    FileSafetyError, _Api, locked_directory, _READ, _DELETE,
+    _OPEN_EXISTING, _OPEN_REPARSE,
+)
 from .precision_owned_scratch_win32 import _PrivateAcl
+from .precision_owned_job_win32 import _Win32, _OwnedHandle, _LIMIT_FLAGS
 
 
 _FIXED_DIRECTORIES = (
@@ -37,11 +44,12 @@ _FIXED_DIRECTORIES = (
 @dataclass
 class _Node:
     path: Path
-    handle: int
+    handle: int | None
     directory: bool
     identity: tuple[int, int, int]
     size: int = 0
     sha256: str = ""
+    bridge: int | None = None
 
 
 def _identity(info) -> tuple[int, int, int]:
@@ -88,7 +96,12 @@ class OwnedScratch:
         self._closed = False
         self._attempted = False
         self._failed = False
+        self._read_sealed = False
         self._plan: LaunchPlan | None = None
+        self._output_job: tuple[_Win32, _OwnedHandle] | None = None
+        self._output_process: _OwnedHandle | None = None
+        self._output_pins: dict[str, tuple[int, str]] = {}
+        self._outputs_finalized = False
         path = parent_path / ("precision-scratch-" + uuid4().hex)
         if len(str(path)) > 240:
             raise FileSafetyError("Owned scratch root exceeds supported path length")
@@ -141,12 +154,27 @@ class OwnedScratch:
         node.size = len(data)
         node.sha256 = hashlib.sha256(data).hexdigest()
 
-    def _check_identity(self, node: _Node) -> None:
-        info = self._api.inspect(node.handle, node.directory)
+    def _check_identity(self, node: _Node, handle: int | None = None) -> None:
+        actual = node.handle if handle is None else handle
+        if actual is None:
+            raise FileSafetyError("Missing held scratch object")
+        info = self._api.inspect(actual, node.directory)
         if _identity(info) != node.identity:
             raise FileSafetyError("Owned scratch object identity changed")
-        self._api.require_exact_path(node.handle, node.path)
-        self._api.require_default_stream(node.handle, node.directory)
+        self._api.require_exact_path(actual, node.path)
+        self._api.require_default_stream(actual, node.directory)
+
+    def _verify_file_handle(self, node: _Node, handle: int) -> None:
+        self._check_identity(node, handle)
+        self._acl.verify(handle)
+        if self._api.inspect(handle, False).size != node.size:
+            raise FileSafetyError("Owned staged file size changed")
+        self._api.rewind(handle)
+        data = self._api.read_exact(handle, node.size)
+        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), node.sha256):
+            raise FileSafetyError("Owned staged file digest changed")
+        self._check_identity(node, handle)
+        self._acl.verify(handle)
 
     def _verify(self) -> None:
         # Exact before/after directory inventory, not an atomic namespace
@@ -154,8 +182,9 @@ class OwnedScratch:
         # no unlisted path is read or followed. Staged bytes use held handles.
         expected: dict[str, set[str]] = {"": set()}
         for name, node in self._nodes.items():
-            self._check_identity(node)
-            self._acl.verify(node.handle)
+            active = node.handle if node.handle is not None else node.bridge
+            self._check_identity(node, active)
+            self._acl.verify(active)
             if name:
                 parent, _, child = name.rpartition("/")
                 expected.setdefault(parent, set()).add(child)
@@ -163,16 +192,18 @@ class OwnedScratch:
                 expected.setdefault(name, set())
         for name, children in expected.items():
             _check_entries(self._nodes[name].path, children)
-        for node in self._nodes.values():
+        for name, node in self._nodes.items():
+            if name in self._output_pins and not self._outputs_finalized:
+                self._check_identity(node, node.bridge)
+                self._acl.verify(node.bridge)
+                continue
             if not node.directory:
-                if self._api.inspect(node.handle, False).size != node.size:
-                    raise FileSafetyError("Owned staged file size changed")
-                self._api.rewind(node.handle)
-                data = self._api.read_exact(node.handle, node.size)
-                if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), node.sha256):
-                    raise FileSafetyError("Owned staged file digest changed")
-            self._check_identity(node)
-            self._acl.verify(node.handle)
+                self._verify_file_handle(node, node.handle)
+                if node.bridge is not None:
+                    self._verify_file_handle(node, node.bridge)
+            else:
+                self._check_identity(node)
+                self._acl.verify(node.handle)
         for name, children in expected.items():
             _check_entries(self._nodes[name].path, children)
 
@@ -220,16 +251,270 @@ class OwnedScratch:
             self._failed = True
             raise
 
+    def _seal_file(self, node: _Node) -> None:
+        # A conventional read-only consumer does not share DELETE, so cannot
+        # read the original write/delete handle's path. Establish a permissive
+        # READ bridge while the exact original writer is still held; its file
+        # object identity cannot be recycled even across the sharing change.
+        # The bridge alone is not a lock against same-SID writes or rename.
+        self._verify_file_handle(node, node.handle)
+        bridge = self._api.open(node.path, _READ, 7, _OPEN_EXISTING, _OPEN_REPARSE)
+        try:
+            self._verify_file_handle(node, bridge)
+        except BaseException:
+            self._api.close_handle(bridge)
+            raise
+        node.bridge = bridge
+        original = node.handle
+        node.handle = None
+        self._api.close_handle(original)
+        # No consumer runs during this transition. A replacement can occur
+        # in the gap; exact original identity and content must match AGAIN
+        # after the strict read/share-read lock is held. Never delete a path
+        # opened here unless its owned identity has been independently proven.
+        strict = self._api.open(node.path, _READ, 1, _OPEN_EXISTING, _OPEN_REPARSE)
+        try:
+            self._verify_file_handle(node, strict)
+        except BaseException:
+            self._api.close_handle(strict)
+            raise
+        node.handle = strict
+
+    def seal_read_inputs(self) -> LaunchPlan:
+        """Switch staged request/input files to normal-reader-compatible locks.
+
+        Inert handoff only. The trusted caller must keep this live lease open
+        until its independently supervised consumer job is proven empty.
+        This is not a worker API, nor a hostile-same-SID namespace guarantee.
+        Directory ancestors and an exact original READ bridge remain held;
+        the strict READ/share-read handle denies new ordinary writes/deletes.
+        """
+        self._require_live()
+        if self._plan is None or self._read_sealed:
+            raise FileSafetyError("Scratch must be bound and read handoff is one-shot")
+        try:
+            self._verify()
+            for node in self._nodes.values():
+                if not node.directory:
+                    self._seal_file(node)
+            self._verify()
+            self._read_sealed = True
+            return self._plan
+        except BaseException:
+            self._failed = True
+            raise
+
+    def verify_read_locked(self) -> LaunchPlan:
+        """Verify a live sealed binding, not a launch or path-reopen permit."""
+        self._require_live()
+        if not self._read_sealed:
+            raise FileSafetyError("Scratch request/inputs are not sealed for reading")
+        if any(node.bridge is None or node.handle is None
+               for name, node in self._nodes.items()
+               if not node.directory and name not in self._output_pins):
+            self._failed = True
+            raise FileSafetyError("Scratch read-lock or original bridge is missing")
+        return self.verify_bound()
+
+    def prepare_outputs(self, api: _Win32, job: _OwnedHandle) -> LaunchPlan:
+        """Precreate fixed output files for one trusted in-place writer.
+
+        The trusted supervisor supplies its own live, empty job before attaching
+        the child, and must keep it and this lease alive until proven empty.
+        This does not authorize launch or certify executable/runtime trust.
+        """
+        plan = self.verify_read_locked()
+        if self._output_job is not None:
+            raise FileSafetyError("Scratch output handoff is one-shot")
+        if (type(api) is not _Win32 or type(job) is not _OwnedHandle or
+                job.api is not api):
+            raise FileSafetyError("Missing owned supervisor job")
+        account = api.accounting(job)
+        if account.active_processes != 0 or account.total_processes != 0:
+            raise FileSafetyError("Output job is not fresh")
+        self._output_job = (api, job)
+        try:
+            _, directories = _inventory(plan.outputs)
+            for name in sorted(directories, key=lambda item: (item.count("/"), item)):
+                self._child("outputs/" + name, True)
+            pins = {"result.json": (len(plan.expected_result_bytes),
+                                    hashlib.sha256(plan.expected_result_bytes).hexdigest())}
+            pins.update({"outputs/" + row.name: (row.size_bytes, row.sha256)
+                         for row in plan.outputs})
+            for name in sorted(pins):
+                self._file(name, b"")
+                node = self._nodes[name]
+                self._verify_file_handle(node, node.handle)
+                bridge = self._api.open(node.path, _READ, 7, _OPEN_EXISTING, _OPEN_REPARSE)
+                try:
+                    self._verify_file_handle(node, bridge)
+                except BaseException:
+                    self._api.close_handle(bridge)
+                    raise
+                node.bridge = bridge
+                original = node.handle
+                node.handle = None
+                self._api.close_handle(original)
+                self._output_pins[name] = pins[name]
+            self._verify()
+            return plan
+        except BaseException:
+            self._failed = True
+            raise
+
+    def bind_output_process(self, process: _OwnedHandle) -> None:
+        """Bind the trusted supervisor's already attached, still suspended root.
+
+        The existing supervisor verifies the executable image and sets job
+        limits before resume. Retain this exact process handle through capture.
+        """
+        self._require_live()
+        if self._output_job is None or self._output_process is not None:
+            raise FileSafetyError("Output process binding is not pending")
+        api, job = self._output_job
+        if type(process) is not _OwnedHandle or process.api is not api:
+            raise FileSafetyError("Missing exact owned root process")
+        member = wintypes.BOOL()
+        api.check(api.in_job(process.value, job.value, ctypes.byref(member)),
+                  "Verify output root job membership")
+        if (not member.value or api.is_exited(process) or
+                api.accounting(job).active_processes != 1 or
+                api.limits(job).basic.active_process_limit != 1):
+            raise FileSafetyError("Output root is not the sole active owned process")
+        self.verify_read_locked()
+        if api.limits(job).basic.flags != _LIMIT_FLAGS:
+            raise FileSafetyError("Owned job limits changed")
+        for name in self._output_pins:
+            node = self._nodes[name]
+            self._verify_file_handle(node, node.bridge)
+        self._output_process = process
+
+    def finalize_outputs(self, evidence: ExitEvidence) -> tuple[ObservedOutput, ...]:
+        """Capture exact immutable outputs only after the bound owned job is empty.
+
+        A trusted worker must write the precreated files in place, not replace
+        them. Unknown inventory, identity changes and any unsafe exit fail
+        closed; no unknown file is adopted. Publication is a separate step.
+        """
+        self._require_live()
+        if (self._output_job is None or self._output_process is None or
+                self._outputs_finalized or self._plan is None):
+            raise FileSafetyError("Scratch outputs not pending")
+        api, job = self._output_job
+        account = api.accounting(job)
+        # TotalProcesses is not an identity/authorization receipt. This build
+        # reports 2 at exit for the one bound root, despite active limit 1.
+        # The exact retained root handle, prior membership and actual emptiness
+        # are required, plus independent trusted supervisor exit evidence.
+        if account.active_processes != 0 or not api.is_exited(self._output_process):
+            raise FileSafetyError("Owned writer job/root is not completed")
+        if (type(evidence) is not ExitEvidence or
+                api.code(self._output_process) != evidence.exit_code):
+            self._failed = True
+            raise FileSafetyError("Owned root exit code differs from supervisor evidence")
+        plan = self._plan
+        try:
+            if (api.limits(job).basic.flags != _LIMIT_FLAGS or
+                    api.limits(job).basic.active_process_limit != 1):
+                raise FileSafetyError("Owned job limits changed")
+            self.verify_read_locked()
+            captured: dict[str, bytes] = {}
+            for name, (size, digest) in self._output_pins.items():
+                node = self._nodes[name]
+                handle = self._api.open(node.path, _READ, 1, _OPEN_EXISTING, _OPEN_REPARSE)
+                try:
+                    self._check_identity(node, handle)
+                    self._acl.verify(handle)
+                    if self._api.inspect(handle, False).size != size:
+                        raise FileSafetyError("Owned output size does not match exact pin")
+                    self._api.rewind(handle)
+                    data = self._api.read_exact(handle, size)
+                    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):
+                        raise FileSafetyError("Owned output digest does not match exact pin")
+                    self._check_identity(node, handle)
+                    self._acl.verify(handle)
+                except BaseException:
+                    self._api.close_handle(handle)
+                    raise
+                node.handle, node.size, node.sha256 = handle, size, digest
+                captured[name] = data
+            self._outputs_finalized = True
+            self._verify()
+            if api.accounting(job).active_processes != 0:
+                raise FileSafetyError("Owned writer job no longer empty")
+            observed = tuple(ObservedOutput(row.name, captured["outputs/" + row.name])
+                             for row in plan.outputs)
+            validate_result(captured["result.json"], plan, evidence, observed)
+            return observed
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _close_handoff(self, node: _Node) -> None:
+        # Called only by the trusted lease owner after any consumer is empty.
+        # A READ lock lacks DELETE rights. Keep the original bridge across the
+        # reverse handoff, reopen only this exact staged path, and check the
+        # original file identity + immutable bytes before marking for delete.
+        # On mismatch, close handles and leave unrelated/uncertain content.
+        bridge = node.bridge
+        if bridge is None:
+            raise FileSafetyError("Missing original read bridge")
+
+        def close_active() -> None:
+            if node.handle is not None:
+                handle = node.handle
+                node.handle = None
+                self._api.close_handle(handle)
+
+        try:
+            with ExitStack() as stack:
+                stack.callback(self._api.close_handle, bridge)
+                stack.callback(close_active)
+                self._verify_file_handle(node, bridge)
+                if node.handle is not None:
+                    self._verify_file_handle(node, node.handle)
+                    close_active()
+                cleanup = self._api.open(node.path, _READ | _DELETE, 1,
+                                         _OPEN_EXISTING, _OPEN_REPARSE)
+                stack.callback(self._api.close_handle, cleanup)
+                self._verify_file_handle(node, cleanup)
+                self._api.delete_owned(cleanup)
+        finally:
+            node.bridge = None
+
     def close(self) -> None:
         """Delete by verified owned handle only; preserve all unknown entries."""
         if self._closed:
             return
+        # If the trusted supervisor violates its empty-job lifetime contract,
+        # do not delete any files while a writer may still be running.
+        if self._output_job is not None:
+            api, job = self._output_job
+            try:
+                empty = api.accounting(job).active_processes == 0
+            except (OSError, RuntimeError):
+                empty = False
+            if not empty:
+                self._closed = True
+                for node in reversed(tuple(self._nodes.values())):
+                    for handle in (node.handle, node.bridge):
+                        if handle is not None:
+                            self._api.close_handle(handle)
+                self._nodes.clear()
+                raise FileSafetyError("Owned writer not verified empty; scratch preserved")
         self._closed = True
         errors = []
         # Reverse insertion order: every created child is handled before its
         # owner. A nonempty owned directory (unknown child) refuses disposal.
-        # Never rmtree, reopen a path for disposal, or visit unlisted objects.
+        # Never recurse or visit unlisted objects. Reopen only the fixed staged
+        # path under its retained bridge, then verify owned identity and bytes.
         for node in reversed(tuple(self._nodes.values())):
+            if node.bridge is not None:
+                try:
+                    self._close_handoff(node)
+                except (OSError, RuntimeError) as exc:
+                    errors.append(exc)
+                continue
             try:
                 self._check_identity(node)
                 self._api.delete_owned(node.handle)

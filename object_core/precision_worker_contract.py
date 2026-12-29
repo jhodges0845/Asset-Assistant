@@ -10,7 +10,7 @@ an executable, script, argument, environment variable, or path.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field, replace
 import hashlib
 import hmac
 import json
@@ -26,6 +26,11 @@ from .precision_fixture_registry import (
 
 REQUEST_SCHEMA = "asset-assistant/precision-worker-request/v1"
 RESULT_SCHEMA = "asset-assistant/precision-worker-result/v1"
+SCALAR_REQUEST_SCHEMA = "asset-assistant/precision-worker-request/v2"
+SCALAR_RESULT_SCHEMA = "asset-assistant/precision-worker-result/v2"
+MAX_SNAPSHOT_BYTES = MAX_RESOURCE_BYTES
+SNAPSHOT_NAME = "snapshot.blend"
+SCALAR_OUTPUT_NAME = "raw.glb"
 MAX_PROTOCOL_BYTES = 64 * 1024
 _MAX_PIPE_BYTES = 4 * 1024 * 1024
 _MAX_MEMORY_BYTES = 8 * 1024 * 1024 * 1024
@@ -215,6 +220,8 @@ class LaunchPlan:
     # independently qualified Windows supervisor.
     active_process_limit: int = 1
     allow_breakaway: bool = False
+    # Only build_scalar_launch_plan supplies this separately observed input.
+    live_snapshot: Resource | None = None
 
 
 def build_launch_plan(policy: TrustedWorkerPolicy, selected: Fixture,
@@ -361,3 +368,115 @@ def validate_result(data: bytes, plan: LaunchPlan, evidence: ExitEvidence,
             raise WorkerContractError("Observed output digest mismatch")
         found[name] = Resource(name, digest, len(item.data))
     return tuple(found[name] for name in sorted(found))
+
+@dataclass(frozen=True)
+class ObservedLiveSnapshot:
+    """Immutable bytes independently captured by the trusted live adapter.
+
+    Not a constructor trust boundary. The later supervisor must prove the live
+    owned selection and capture the snapshot using its owned/locked handles.
+    No filesystem path, externally asserted hash, or arbitrary dynamic name.
+    """
+    data: bytes = field(repr=False)
+    resource: Resource = field(init=False)
+
+    def __post_init__(self) -> None:
+        if type(self.data) is not bytes or not 1 <= len(self.data) <= MAX_SNAPSHOT_BYTES:
+            raise WorkerContractError("Live snapshot outside exact byte budget")
+        object.__setattr__(self, "resource", Resource(
+            SNAPSHOT_NAME, hashlib.sha256(self.data).hexdigest(), len(self.data)))
+
+
+def _snapshot_resource(snapshot: ObservedLiveSnapshot) -> Resource:
+    if type(snapshot) is not ObservedLiveSnapshot:
+        raise WorkerContractError("Missing independently captured live snapshot bytes")
+    # Recompute rather than trust a supplied digest/dataclass field. No I/O.
+    observed = ObservedLiveSnapshot(snapshot.data).resource
+    if type(snapshot.resource) is not Resource or observed != snapshot.resource:
+        raise WorkerContractError("Live snapshot identity mismatch")
+    return observed
+
+
+def build_scalar_launch_plan(policy: TrustedWorkerPolicy, selected: Fixture,
+                             observed: ObservedRuntime, scratch_root: str,
+                             snapshot: ObservedLiveSnapshot) -> LaunchPlan:
+    """Inert scalar v2 only: exactly one dynamic live-owned snapshot.
+
+    The immutable registered fixture inputs and pinned raw GLB output remain
+    unchanged. The parent supplies actual snapshot bytes captured under its
+    own handles, not an independently chosen path or digest. A future exact
+    scalar supervisor must stage the bytes under a fixed verified read lock
+    and use this v2 contract (never the inert v1 plan for real scalar launch).
+    """
+    base = build_launch_plan(policy, selected, observed, scratch_root)
+    if selected.backend != "scalar64_raw_cubic":
+        raise WorkerContractError("Scalar live snapshot requires scalar64_raw_cubic")
+    if (len(base.outputs) != 1 or base.outputs[0].name != SCALAR_OUTPUT_NAME):
+        raise WorkerContractError("Scalar worker must have exactly one pinned raw.glb output")
+    resource = _snapshot_resource(snapshot)
+    names = {r.name for r in selected.resources}
+    if SNAPSHOT_NAME in names or any(name.startswith(SNAPSHOT_NAME + "/") for name in names):
+        raise WorkerContractError("Static resources conflict with fixed live snapshot name")
+    if (len(names) + 1 > MAX_RESOURCES or
+            sum(r.size_bytes for r in selected.resources) + resource.size_bytes > MAX_TOTAL_RESOURCE_BYTES):
+        raise WorkerContractError("Combined immutable static and live snapshot input budget exceeded")
+    # Base documents originate only from the independently validated policy,
+    # not from worker/candidate bytes. v1 remains unchanged for existing tests.
+    request_doc = json.loads(base.request_bytes)
+    request_doc["schema"] = SCALAR_REQUEST_SCHEMA
+    request_doc["snapshot"] = asdict(resource)
+    request = _canonical(request_doc)
+    result_doc = json.loads(base.expected_result_bytes)
+    result_doc["schema"] = SCALAR_RESULT_SCHEMA
+    result_doc["request_sha256"] = hashlib.sha256(request).hexdigest()
+    # Exact-version support and actual startup/module origins remain real
+    # supervisor prerequisites. This fixed allowlist adds isolated user root
+    # and extensions; no caller environment, system overrides, or user site.
+    env = dict(base.environment)
+    scratch = _directory(scratch_root)
+    env["BLENDER_USER_RESOURCES"] = _child(scratch, "profile")
+    env["BLENDER_USER_EXTENSIONS"] = _child(scratch, "extensions")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"  # defense in depth, not runtime immutability
+    environment = tuple(sorted(env.items(), key=lambda item: item[0].casefold()))
+    return replace(base, environment=environment, request_bytes=request,
+                   expected_result_bytes=_canonical(result_doc), live_snapshot=resource)
+
+
+def validate_scalar_request(data: bytes, plan: LaunchPlan,
+                            snapshot: ObservedLiveSnapshot) -> None:
+    """Check staged request and separately retained live bytes against a v2 plan."""
+    if (type(plan) is not LaunchPlan or type(plan.live_snapshot) is not Resource or
+            plan.live_snapshot != _snapshot_resource(snapshot)):
+        raise WorkerContractError("Live snapshot does not match independently built scalar plan")
+    # Inspect only the trusted plan bytes, never parse the candidate document.
+    if any(type(blob) is not bytes or not 1 <= len(blob) <= MAX_PROTOCOL_BYTES
+           for blob in (plan.request_bytes, plan.expected_result_bytes)):
+        raise WorkerContractError("Scalar plan protocol exceeds byte budget")
+    try:
+        doc = json.loads(plan.request_bytes)
+        result = json.loads(plan.expected_result_bytes)
+    except (UnicodeError, ValueError, TypeError) as exc:
+        raise WorkerContractError("Invalid independently built scalar plan") from exc
+    if (not isinstance(doc, dict) or not isinstance(result, dict) or
+            doc.get("schema") != SCALAR_REQUEST_SCHEMA or
+            result.get("schema") != SCALAR_RESULT_SCHEMA or
+            doc.get("backend") != "scalar64_raw_cubic" or
+            doc.get("snapshot") != asdict(plan.live_snapshot) or
+            result.get("request_sha256") != hashlib.sha256(plan.request_bytes).hexdigest() or
+            len(plan.outputs) != 1 or plan.outputs[0].name != SCALAR_OUTPUT_NAME):
+        raise WorkerContractError("Missing exact scalar v2 snapshot/output binding")
+    validate_request(data, plan)
+
+
+def validate_scalar_result(data: bytes, plan: LaunchPlan, evidence: ExitEvidence,
+                           observed: tuple[ObservedOutput, ...],
+                           snapshot: ObservedLiveSnapshot) -> tuple[Resource, ...]:
+    """Validate exact result and independent observed output for retained v2 input.
+
+    No real launch or profile trust is created here. The future supervisor must
+    use its independently rebuilt plan and verify physical held inputs/output.
+    """
+    if type(plan) is not LaunchPlan:
+        raise WorkerContractError("Missing independently built scalar plan")
+    validate_scalar_request(plan.request_bytes, plan, snapshot)
+    return validate_result(data, plan, evidence, observed)
