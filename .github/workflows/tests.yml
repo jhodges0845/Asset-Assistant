@@ -59,6 +59,33 @@ jobs:
           python -m coverage run --source=object_core -m unittest discover -s tests/core -v --durations 20
           python -m coverage report --show-missing --fail-under=90
 
+  precision-package-io-windows:
+    name: Precision package I/O (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Same pinned coverage tooling as the existing core check.
+      - name: Install coverage tooling
+        run: python -m pip install coverage==7.17.0
+
+      # Synthetic fixtures only; no installed tools or payload.
+      - name: Test precision package I/O and NTFS junctions
+        run: python -m coverage run --source=object_core.precision_win32_io,object_core.precision_package_io -m unittest discover -s tests/core -p "test_precision*.py" -v
+
+      - name: Require Win32 helper line coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_win32_io.py
+
+      - name: Require package I/O line coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_package_io.py
+
   blender-tests:
     name: Blender integration tests (${{ matrix.version }})
     runs-on: ubuntu-22.04
