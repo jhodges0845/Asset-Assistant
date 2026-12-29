@@ -19,6 +19,8 @@ import time
 
 from .precision_fixture_registry import _digest
 from .precision_owned_scratch import OwnedScratch
+from .precision_owned_job_guard import SoleOwnedRoot
+from .precision_system_root import verify_system_root
 from .precision_owned_job_win32 import _Win32, OwnedProcessError
 from .precision_synthetic_supervisor import (
     _path, _overlap, _verify_pin, _monitor_owned, SyntheticLimits,
@@ -78,7 +80,7 @@ def run_synthetic_scalar_worker(lease: OwnedScratch, policy: ScalarSyntheticPoli
             plan.runtime.pin.worker_sha256 != _FIXTURE_SHA or
             plan.executable != str(executable.parent / "blender.exe") or
             plan.runtime.worker_path != str(script.parent / "precision_worker_bootstrap.py") or
-            dict(plan.environment).get("SystemRoot") != str(system) or
+            _path(dict(plan.environment).get("SystemRoot")) != system or
             plan.cwd != str(scratch)):
         raise OwnedProcessError("Scalar plan is not the exact synthetic harness")
     limits = SyntheticLimits(
@@ -88,7 +90,7 @@ def run_synthetic_scalar_worker(lease: OwnedScratch, policy: ScalarSyntheticPoli
     with ExitStack() as stack:
         _verify_pin(executable, policy.interpreter_sha256, 64 * 1024 * 1024, stack)
         _verify_pin(script, _FIXTURE_SHA, 64 * 1024, stack)
-        locked_directory(str(system), stack)
+        verify_system_root(api, plan.environment, str(executable.parent), stack)
         if cancel is not None and cancel.is_set():
             raise OwnedProcessError("Synthetic scalar cancelled before launch")
         job = api.job(limits.cpu_seconds, limits.memory_bytes, stack)
@@ -112,6 +114,7 @@ def run_synthetic_scalar_worker(lease: OwnedScratch, policy: ScalarSyntheticPoli
             err_write.close()
             api.attach_before_resume(job, process, str(executable))
             attached = True
+            sole = SoleOwnedRoot(api, job, process)
             lease.bind_output_process(process)
             if cancel is not None and cancel.is_set():
                 raise OwnedProcessError("Synthetic scalar cancelled before resume")
@@ -119,7 +122,7 @@ def run_synthetic_scalar_worker(lease: OwnedScratch, policy: ScalarSyntheticPoli
             api.resume_owned(thread)
             thread.close()
             result = _monitor_owned(api, job, process, (out_read, err_read),
-                                    limits, cancel, started)
+                                    limits, cancel, started, sole=sole)
             monitor_finished = True
             if not result.success:
                 raise OwnedProcessError("Synthetic scalar worker failed: " + result.reason)

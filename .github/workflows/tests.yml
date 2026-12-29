@@ -61,7 +61,7 @@ jobs:
           # The added Windows-only modules have independent >=90% gates
           # on the actual Windows runner below; no code is left unmeasured.
           python -m coverage report --show-missing
-          python -m coverage report --show-missing --fail-under=90 --omit='object_core/precision_owned_job_win32.py,object_core/precision_synthetic_supervisor.py,object_core/precision_owned_scratch_win32.py,object_core/precision_owned_scratch.py,object_core/precision_scalar_synthetic_supervisor.py'
+          python -m coverage report --show-missing --fail-under=90 --omit='object_core/precision_owned_job_win32.py,object_core/precision_synthetic_supervisor.py,object_core/precision_owned_scratch_win32.py,object_core/precision_owned_scratch.py,object_core/precision_scalar_synthetic_supervisor.py,object_core/precision_owned_job_guard.py,object_core/precision_system_root.py,object_core/precision_atomic_snapshot_synthetic_supervisor.py'
 
   precision-package-io-windows:
     name: Precision package I/O (Windows)
@@ -82,7 +82,7 @@ jobs:
 
       # Synthetic fixtures only; no installed tools or payload.
       - name: Test precision package I/O and NTFS junctions
-        run: python -m coverage run --source=object_core.precision_win32_io,object_core.precision_package_io,object_core.precision_owned_job_win32,object_core.precision_synthetic_supervisor,object_core.precision_owned_scratch_win32,object_core.precision_owned_scratch,object_core.precision_scalar_synthetic_supervisor -m unittest discover -s tests/core -p "test_precision*.py" -v
+        run: python -m coverage run --source=object_core.precision_win32_io,object_core.precision_package_io,object_core.precision_owned_job_win32,object_core.precision_synthetic_supervisor,object_core.precision_owned_scratch_win32,object_core.precision_owned_scratch,object_core.precision_scalar_synthetic_supervisor,object_core.precision_owned_job_guard,object_core.precision_system_root,object_core.precision_atomic_snapshot_synthetic_supervisor,object_core.precision_snapshot_receipt -m unittest discover -s tests/core -p "test_precision*.py" -v
 
       - name: Require Win32 helper line coverage
         run: python -m coverage report --show-missing --fail-under=90 object_core/precision_win32_io.py
@@ -104,6 +104,18 @@ jobs:
 
       - name: Require scalar synthetic supervisor line coverage
         run: python -m coverage report --show-missing --fail-under=90 object_core/precision_scalar_synthetic_supervisor.py
+
+      - name: Require exact owned root guard coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_owned_job_guard.py
+
+      - name: Require canonical Windows system path coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_system_root.py
+
+      - name: Require atomic snapshot synthetic supervisor coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_atomic_snapshot_synthetic_supervisor.py
+
+      - name: Require snapshot receipt coverage
+        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_snapshot_receipt.py
 
   blender-tests:
     name: Blender integration tests (${{ matrix.version }})
