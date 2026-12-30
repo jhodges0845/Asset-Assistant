@@ -18,6 +18,12 @@ rigging and animation through the shared adapter. There is no separate static
 Human model option. Inputs affect explicit generation/Modify actions, not live
 procedural changes to artist geometry. See [Human workflow](human-workflow.md).
 
+The separate **Revised Experimental Preview** option in Create offers three
+fixed quadruped body presets: Standard, Tall and Compact. These are opt-in
+neutral models with manual rigging only. They do not replace ordinary
+Quadruped assets and do not enable generated clips, Modify or managed export.
+Create a new asset to change its preset; existing assets are preserved.
+
 ## Uninstall or temporarily disable
 
 1. Open **Edit > Preferences > Add-ons**.
