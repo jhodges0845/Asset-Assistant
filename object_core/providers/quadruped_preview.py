@@ -43,9 +43,9 @@ class QuadrupedPreviewProvider:
     uses_skin_weights=True
     supports_idle=supports_locomotion=supports_run=supports_materials=False
     parameters=(Parameter('body_preset','Qualified Body Preset','standard',0,0,(
-        ('standard','Standard (70 x 55 x 24 cm)'),
-        ('tall','Tall (76 x 72 x 17 cm)'),
-        ('compact','Compact (64 x 46 x 31 cm)'),
+        ('standard','Standard (70 × 55 × 24 cm)'),
+        ('tall','Tall (76 × 72 × 17 cm)'),
+        ('compact','Compact (64 × 46 × 31 cm)'),
     )),)
     # Region names are retained for model context but semantic edits remain disabled.
     semantic_targets=QUADRUPED_SEMANTIC_TARGETS

@@ -155,7 +155,11 @@ def _observe_neutral_preview(
     allowed = ((CANINE_PREVIEW_KEY, CANINE_PREVIEW_ASSET_IDENTITY,
                 ("standard", "compact", "tall"), version),
                (CANINE_REVISED_PREVIEW_KEY, CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
-                ("standard",), 2))
+                ("standard",), 2),
+               (CANINE_REVISED_PREVIEW_KEY, CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+                ("tall",), 2),
+               (CANINE_REVISED_PREVIEW_KEY, CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+                ("compact",), 2))
     _require((expected_provider, expected_identity, expected_presets, version) in allowed,
              "Unsupported neutral observation profile")
     _require(root is not None and scene is not None and root.type == "EMPTY"
@@ -288,4 +292,24 @@ def observe_revised_neutral_preview_v2(root, scene) -> NeutralObservation:
         expected_provider=CANINE_REVISED_PREVIEW_KEY,
         expected_identity=CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
         expected_presets=("standard",),
+    )
+
+
+def observe_revised_tall_neutral_preview_v2(root, scene) -> NeutralObservation:
+    """Explicit revised Tall-only neutral; no Standard observer fallback or authority."""
+    return _observe_neutral_preview(
+        root, scene, version=2,
+        expected_provider=CANINE_REVISED_PREVIEW_KEY,
+        expected_identity=CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+        expected_presets=("tall",),
+    )
+
+
+def observe_revised_compact_neutral_preview_v2(root, scene) -> NeutralObservation:
+    """Explicit revised Compact-only neutral; no Standard/Tall fallback or authority."""
+    return _observe_neutral_preview(
+        root, scene, version=2,
+        expected_provider=CANINE_REVISED_PREVIEW_KEY,
+        expected_identity=CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+        expected_presets=("compact",),
     )
