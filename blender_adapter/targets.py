@@ -149,7 +149,12 @@ def _export_gltf(options, root):
     # Pure keyed generated clips retain dense keys and fractional endpoints.
     # Blender's unsampled exporter does not apply its slide-to-zero option,
     # so stage zero-based copies without touching the editable source Actions.
-    can_author = 'export_animation_mode' in properties and 'export_merge_animation' in properties and not any(
+    explicit_merge = 'export_merge_animation' in properties
+    # Blender 4.3.2 merges single-strip Actions by NLA track name implicitly.
+    # Require the controls that preserve key times and isolate the selected rig.
+    implicit_merge = bpy.app.version == (4, 3, 2) and all(
+        key in properties for key in ('export_force_sampling', 'export_anim_single_armature'))
+    can_author = 'export_animation_mode' in properties and (explicit_merge or implicit_merge) and not any(
         obj.constraints or (obj.animation_data and obj.animation_data.drivers)
         or (obj.type == 'ARMATURE' and any(b.constraints for b in obj.pose.bones))
         for obj in asset_objects(root))
@@ -158,7 +163,7 @@ def _export_gltf(options, root):
                 (obj.animation_data.action or obj.animation_data.nla_tracks)]
     # Integer-frame baking truncates fractional imported clip endpoints.
     # Keep keys only for verified importer stashes without constraints/drivers.
-    imported_keys = can_author and bool(animated) and all(
+    imported_keys = explicit_merge and can_author and bool(animated) and all(
         has_unchanged_import_stash(obj) for obj in animated)
     with _stage_generated_animation_tracks(root, zero_start=can_author) as staged:
         if 'export_animation_mode' in properties:
@@ -170,7 +175,8 @@ def _export_gltf(options, root):
                 options['export_anim_single_armature'] = False
             if authored or imported_keys:
                 options['export_force_sampling'] = False
-                options['export_merge_animation'] = 'NLA_TRACK'
+                if explicit_merge:
+                    options['export_merge_animation'] = 'NLA_TRACK'
         return bpy.ops.export_scene.gltf(**options)
 
 

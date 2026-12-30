@@ -16,10 +16,14 @@ func review():
     var remove_immutable = false
     var source_aligned = false
     var packed_scene = false
+    var project_import = false
+    var project_optimizer = null
     var arguments = OS.get_cmdline_user_args()
     for argument in arguments:
         if argument.begins_with("--bake-fps="):
             bake_fps = float(argument.get_slice("=", 1))
+        elif argument == "--project-import":
+            project_import = true
         elif argument == "--packed-scene":
             packed_scene = true
             source_aligned = true
@@ -30,6 +34,9 @@ func review():
         else:
             fail("Unknown probe option: " + argument)
             return
+    if project_import and arguments.size() != 1:
+        fail("--project-import uses the editor's settings and must be used alone")
+        return
     if not is_finite(bake_fps) or bake_fps <= 0 or bake_fps > 3200:
         fail("Bake FPS must be in (0, 3200]")
         return
@@ -40,7 +47,24 @@ func review():
         fail("Missing pose oracle")
         return
     var asset
-    if packed_scene:
+    if project_import:
+        var settings = ConfigFile.new()
+        if settings.load("res://canine.glb.import") != OK:
+            fail("Run Godot --import on the fixture directory first")
+            return
+        if not settings.has_section_key("params", "animation/fps") or not settings.has_section_key("params", "animation/remove_immutable_tracks"):
+            fail("Missing editor animation settings")
+            return
+        var nodes = settings.get_value("params", "_subresources", {}).get("nodes", {})
+        project_optimizer = nodes.get("PATH:AnimationPlayer", {}).get("optimizer/enabled", null)
+        var imported = load("res://canine.glb")
+        if not imported is PackedScene:
+            fail("Expected an editor-imported GLB scene")
+            return
+        bake_fps = settings.get_value("params", "animation/fps")
+        remove_immutable = settings.get_value("params", "animation/remove_immutable_tracks")
+        asset = imported.instantiate()
+    elif packed_scene:
         if remove_immutable:
             fail("Packed scene has retained reset tracks; remove-immutable is incompatible")
             return
@@ -115,6 +139,7 @@ func review():
     var report = {"schema_version": 1, "godot_version": Engine.get_version_info(),
         "sample": expected.sample, "source_commit": expected.commit,
         "tolerance_cm": expected.tolerance_cm, "clips": results, "passed": passed,
+        "project_import": project_import, "project_optimizer_override": project_optimizer,
         "packed_scene": packed_scene, "source_aligned": source_aligned, "bake_fps": bake_fps, "remove_immutable_tracks": remove_immutable,
         "neutral_geometry": geometry, "semantic_operations": expected.get("semantic_operations", []),
         "scope": "Optional rest vertex-cloud parity and headless skeletal playback; loop mode explicitly enabled; not rendered skin or visual acceptance."}

@@ -147,7 +147,42 @@ repeating the render for `--view top` and `--sample default`.
 - `scripts/create_avian_motion_review.py -- --sample lean-torso --gait flight --output lean-flight.blend`
 - `scripts/export_avian_godot_review.py -- --sample lean-torso --posed-surface --output lean-godot`
 
-Check source-aligned playback as above. On Blender 4.3.2 both samples passed
-the sampled native matrix but exported Walk at 1.20833 s instead of 1.2 s.
-Keep the Godot duration check intact and use the supported Blender build
-for release evidence. Native pose checks alone do not establish engine playback.
+### Godot 4.8 editor playback (December 30)
+
+The original Blender 4.3.2 bake ended Walk at 1.20833 s. Staging the
+generated Action keys at zero preserves its 1.2 s endpoint. The legacy
+exporter uses the NLA track name implicitly. Imported stashes retain their
+previous export policy. Blender 5.2.1 remains the release test target.
+
+Run the commands below on the **fresh fixture directory** from the export
+above. Use a separate directory for each bird. The historical filename
+`canine.glb` also applies to Avian fixtures.
+
+```sh
+godot --headless --path lean-godot --import
+godot --headless --path lean-godot --script review.gd -- --project-import
+```
+
+The second command loads the actual imported scene and writes
+`godot-report.json`. Save each result before rerunning. In the editor set
+animation FPS to 320, disable Remove Immutable Tracks, then in Advanced
+Import Settings select AnimationPlayer and disable its optimizer. Reimport
+and repeat the second command. This is a high-density diagnostic setting.
+It keeps 384 intervals for a 1.2 s Walk or Flight, divisible by both
+the 128 Walk and 64 Flight intervals. It increases memory use.
+
+Maximum sampled bone-head error in cm against Blender 4.3.2, rounded up.
+The existing pass threshold is 0.002 cm.
+
+| Godot 4.8 import | Default | Lean torso |
+| --- | ---: | ---: |
+| Editor defaults, 30 FPS | 0.166112 | 0.170984 |
+| 320 FPS, reset tracks retained, optimizer on | 0.077942 | 0.086532 |
+| Same settings, optimizer off | 0.000019 | 0.000064 |
+| Per-clip source grid | 0.000028 | 0.000061 |
+| Reopened source-grid PackedScene | 0.000027 | 0.000061 |
+
+The probe sampled Walk → Idle → Flight → Idle, three cycles each and 34
+poses per cycle with explicit looping. Both birds passed neutral vertex
+comparison. This covers skeletal transforms only. Rendered deformation,
+artist acceptance and a memory-efficient shipping preset remain open.

@@ -47,6 +47,11 @@ glTF Actions mode. For separate glTF, choose an empty folder and keep the
 binary and texture files with the scene. Check Skeleton3D, skinning, textures
 and clip playback after import.
 
+For Avian Walk, Idle and Flight, the Godot 4.8 editor defaults exceeded
+the project's pose tolerance. See the [tested import settings and playback
+comparison](avian-review.md#godot-48-editor-playback-december-30) before
+evaluating motion. The high-density review settings increase memory use.
+
 ### Unity
 
 Unity uses FBX with a separate animation stack for each generated clip. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
