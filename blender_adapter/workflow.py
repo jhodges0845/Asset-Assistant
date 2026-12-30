@@ -79,8 +79,8 @@ def add_basic_rig(root, context):
                                       for r in range(4) for c in range(4)):
             raise ValueError("Part transforms were edited. Restore their original transforms before automatic rigging.")
     values = _saved_values(provider, root)
-    from .core import CANINE_PREVIEW_KEY
-    if provider.key == CANINE_PREVIEW_KEY:
+    from .core import is_canine_preview_provider
+    if is_canine_preview_provider(provider.key):
         from .modification import inspect_generated_asset
         if not inspect_generated_asset(root).owns_geometry:
             raise ValueError("Preview rig requires the exact untouched generated geometry.")

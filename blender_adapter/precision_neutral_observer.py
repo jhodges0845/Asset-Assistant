@@ -17,7 +17,8 @@ import math
 import struct
 
 from .canine_identity import asset_recipe_identity, provider_for_asset
-from .core import CANINE_PREVIEW_ASSET_IDENTITY, CANINE_PREVIEW_KEY
+from .core import (CANINE_PREVIEW_ASSET_IDENTITY, CANINE_PREVIEW_KEY,
+                   CANINE_REVISED_PREVIEW_ASSET_IDENTITY, CANINE_REVISED_PREVIEW_KEY)
 from .modification import inspect_generated_asset
 
 
@@ -135,7 +136,12 @@ def _content(root, body, rig, *, version: int = 1) -> bytes:
     return _canonical(document)
 
 
-def _observe_neutral_preview(root, scene, *, version: int) -> NeutralObservation:
+def _observe_neutral_preview(
+        root, scene, *, version: int,
+        expected_provider: str = CANINE_PREVIEW_KEY,
+        expected_identity: str = CANINE_PREVIEW_ASSET_IDENTITY,
+        expected_presets: tuple[str, ...] = ("standard", "compact", "tall"),
+) -> NeutralObservation:
     """Measure an untouched neutral in an isolated Blender scene, without edits.
 
     Refuse arbitrary/extra scene objects, Actions and unsupported providers.
@@ -146,10 +152,16 @@ def _observe_neutral_preview(root, scene, *, version: int) -> NeutralObservation
     import bpy
 
     _require(version in (1, 2), "Unsupported neutral observation version")
+    allowed = ((CANINE_PREVIEW_KEY, CANINE_PREVIEW_ASSET_IDENTITY,
+                ("standard", "compact", "tall"), version),
+               (CANINE_REVISED_PREVIEW_KEY, CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+                ("standard",), 2))
+    _require((expected_provider, expected_identity, expected_presets, version) in allowed,
+             "Unsupported neutral observation profile")
     _require(root is not None and scene is not None and root.type == "EMPTY"
-             and root.parent is None and root.get("object_type") == CANINE_PREVIEW_KEY,
+             and root.parent is None and root.get("object_type") == expected_provider,
              "Unsupported neutral preview provider")
-    _require(asset_recipe_identity(root) == CANINE_PREVIEW_ASSET_IDENTITY,
+    _require(asset_recipe_identity(root) == expected_identity,
              "Unexpected generated recipe identity")
     _require(bpy.context.mode == "OBJECT" and bpy.context.scene == scene,
              "Expected current isolated scene in Object mode")
@@ -181,15 +193,15 @@ def _observe_neutral_preview(root, scene, *, version: int) -> NeutralObservation
     # migrate legacy metadata, which is inappropriate for an observer.
     provider = provider_for_asset(root)
     snapshot = inspect_generated_asset(root)
-    _require(provider.key == snapshot.provider_key == CANINE_PREVIEW_KEY
-             and snapshot.recipe_identity == CANINE_PREVIEW_ASSET_IDENTITY
+    _require(provider.key == snapshot.provider_key == expected_provider
+             and snapshot.recipe_identity == expected_identity
              and snapshot.owns_geometry and snapshot.owns_rig
              and snapshot.has_rig and not snapshot.has_animations
              and not snapshot.has_materials and not snapshot.semantic_operations
              and not snapshot.warnings, "Neutral differs from generated ownership")
     values = dict(snapshot.parameters)
     _require(set(values) == {"body_preset"} and
-             values["body_preset"] in ("standard", "compact", "tall"),
+             values["body_preset"] in expected_presets,
              "Unsupported preview neutral recipe")
     # The existing ownership helper tolerates small coordinate deviations.
     # Actual positional content must match exact stored provider float32s.
@@ -261,3 +273,19 @@ def observe_neutral_preview_v2(root, scene) -> NeutralObservation:
     This function never loads, modifies, or selects any registry.
     """
     return _observe_neutral_preview(root, scene, version=2)
+
+
+def observe_revised_neutral_preview_v2(root, scene) -> NeutralObservation:
+    """Explicit revised Standard-only neutral observation, never a fallback.
+
+    Uses the exact v2 directed-edge and stored-content schema. Provider and
+    recipe identities are distinct from v17, so all resulting fixture and
+    ownership digests require new independent measurement and proof. No
+    registry selection, export or execution authority is granted.
+    """
+    return _observe_neutral_preview(
+        root, scene, version=2,
+        expected_provider=CANINE_REVISED_PREVIEW_KEY,
+        expected_identity=CANINE_REVISED_PREVIEW_ASSET_IDENTITY,
+        expected_presets=("standard",),
+    )

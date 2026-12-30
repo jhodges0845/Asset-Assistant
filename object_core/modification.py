@@ -6,7 +6,7 @@ from math import isfinite
 from typing import Optional, Tuple
 
 from .components import ComponentRecord, validate_component
-from .asset_recipe import effective_recipe_identity, provider_for_recipe
+from .asset_recipe import CANINE_REVISED_PREVIEW_KEY, effective_recipe_identity, provider_for_recipe
 
 
 @dataclass(frozen=True)
@@ -275,6 +275,8 @@ def plan_modification(snapshot, request):
         rebuild = ()
 
     blockers = []
+    if provider.key == CANINE_REVISED_PREVIEW_KEY:
+        blockers.append("Revised quadruped preview is neutral/manual rig only; create a new asset.")
     ownership = {"geometry": snapshot.owns_geometry, "rig": snapshot.owns_rig, "materials": snapshot.owns_materials, "animations": snapshot.owns_animations}
     for component in rebuild:
         if not ownership[component]:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read-only resolution of generated canine root/rig metadata."""
-from .core import (CANINE_V16_ASSET_IDENTITY, CANINE_PREVIEW_KEY, CANINE_PREVIEW_ASSET_IDENTITY, canonical_provider_key,
+from .core import (CANINE_V16_ASSET_IDENTITY, canonical_provider_key, preview_recipe_identity, is_canine_preview_identity,
                    effective_recipe_identity, provider_for_recipe)
 
 CANINE_IDENTITY_KEY = 'asset_assistant_canine_recipe_identity'
@@ -48,13 +48,17 @@ def mark_new_canine_asset(root):
     key = canonical_provider_key(root.get('object_type', 'humanoid'))
     if key == 'quadruped':
         root[CANINE_IDENTITY_KEY] = CANINE_V16_ASSET_IDENTITY
-    elif key == CANINE_PREVIEW_KEY:
-        root[CANINE_IDENTITY_KEY] = CANINE_PREVIEW_ASSET_IDENTITY
+    elif preview_recipe_identity(key) is not None:
+        root[CANINE_IDENTITY_KEY] = preview_recipe_identity(key)
 
 
 def preserve_recipe_on_staged_asset(source, staged):
     """Carry explicit identity across a replacement; wholly unmarked stays legacy."""
-    asset_recipe_identity(source)
+    source_identity = asset_recipe_identity(source)
+    staged_preview = preview_recipe_identity(staged.get("object_type"))
+    if is_canine_preview_identity(source_identity) or staged_preview is not None:
+        if source_identity != staged_preview:
+            raise ValueError("Preview revisions cannot be migrated in place; create a new asset.")
     if CANINE_IDENTITY_KEY in source:
         staged[CANINE_IDENTITY_KEY] = source[CANINE_IDENTITY_KEY]
         for rig in (obj for obj in staged.children if obj.type == 'ARMATURE'):
@@ -78,6 +82,6 @@ def validate_recipe_ancestors(objects):
     for obj in objects:
         while obj is not None and obj not in seen:
             seen.add(obj)
-            if asset_recipe_identity(obj) == CANINE_PREVIEW_ASSET_IDENTITY:
+            if is_canine_preview_identity(asset_recipe_identity(obj)):
                 raise ValueError('Experimental quadruped preview has no qualified managed export yet.')
             obj = obj.parent
