@@ -241,6 +241,18 @@ with tempfile.TemporaryDirectory() as directory:
         assert bpy.ops.humanoid.add_basic_rig() == {"FINISHED"}
         assert len(next(obj for obj in experimental.children if obj.type == "ARMATURE").data.bones) == 52
         assert inspect_generated_asset(experimental).owns_rig
+        # The explicitly versioned edge observer must use the installed core,
+        # not a checkout-only top-level module or an injected alias.
+        from humanoid_blender.precision_neutral_observer import _edge_rows_v2
+        from humanoid_blender.object_core.precision_neutral_edges import (
+            canonical_directed_edge_rows, NeutralEdgeObservationError)
+        assert "object_core" not in sys.modules
+        assert core.canonical_directed_edge_rows is canonical_directed_edge_rows
+        assert core.NeutralEdgeObservationError is NeutralEdgeObservationError
+        mesh = next(obj.data for obj in experimental.children if obj.type == "MESH")
+        assert _edge_rows_v2(mesh) == sorted(
+            ([*edge.vertices, bool(edge.use_seam), bool(edge.use_edge_sharp)]
+             for edge in mesh.edges), key=lambda row: (row[0], row[1]))
         setattr(scene.humanoid_settings, preview_key + "_body_preset", "compact")
         assert bpy.ops.asset_assistant.modify_preview() == {"FINISHED"}
         assert bpy.ops.asset_assistant.modify_apply() == {"FINISHED"}

@@ -21,6 +21,10 @@ CANINE_PREVIEW_ASSET_IDENTITY = _asset_recipe.CANINE_PREVIEW_ASSET_IDENTITY
 effective_recipe_identity = _asset_recipe.effective_recipe_identity
 provider_for_recipe = _asset_recipe.provider_for_recipe
 
+_neutral_edges = import_module(_core_name + ".precision_neutral_edges")
+NeutralEdgeObservationError = _neutral_edges.NeutralEdgeObservationError
+canonical_directed_edge_rows = _neutral_edges.canonical_directed_edge_rows
+
 ValidationIssue = import_module(_core_name + '.models.validation').ValidationIssue
 _targets = import_module(_core_name + '.targets')
 get_target = _targets.get_target

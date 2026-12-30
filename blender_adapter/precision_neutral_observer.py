@@ -81,7 +81,7 @@ def _f32(value) -> bytes:
 
 
 def _edge_rows_v2(mesh) -> list[list[int | bool]]:
-    from object_core.precision_neutral_edges import (
+    from .core import (
         NeutralEdgeObservationError, canonical_directed_edge_rows,
     )
     try:
