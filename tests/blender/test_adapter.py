@@ -95,7 +95,8 @@ class BlenderAdapterTests(unittest.TestCase):
                  ("box", "Box"),
                  ("quadruped", "Quadruped"),
                  ("avian", "Avian"),
-                 ("quadruped_v17_preview", "Quadruped (Experimental Preview)")],
+                 ("quadruped_v17_preview", "Quadruped (Experimental Preview)"),
+                 ("quadruped_v18_preview", "Quadruped (Revised Experimental Preview)")],
             )
             self.assertEqual(bpy.types.HUMANOID_PT_panel.bl_label, "Asset Assistant")
             self.assertEqual(bpy.types.HUMANOID_PT_panel.bl_category, "Asset Assistant")

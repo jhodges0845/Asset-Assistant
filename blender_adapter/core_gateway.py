@@ -18,6 +18,11 @@ _asset_recipe = import_module(_core_name + '.asset_recipe')
 CANINE_V16_ASSET_IDENTITY = _asset_recipe.CANINE_V16_ASSET_IDENTITY
 CANINE_PREVIEW_KEY = _asset_recipe.CANINE_PREVIEW_KEY
 CANINE_PREVIEW_ASSET_IDENTITY = _asset_recipe.CANINE_PREVIEW_ASSET_IDENTITY
+CANINE_REVISED_PREVIEW_KEY = _asset_recipe.CANINE_REVISED_PREVIEW_KEY
+CANINE_REVISED_PREVIEW_ASSET_IDENTITY = _asset_recipe.CANINE_REVISED_PREVIEW_ASSET_IDENTITY
+preview_recipe_identity = _asset_recipe.preview_recipe_identity
+is_canine_preview_provider = _asset_recipe.is_canine_preview_provider
+is_canine_preview_identity = _asset_recipe.is_canine_preview_identity
 effective_recipe_identity = _asset_recipe.effective_recipe_identity
 provider_for_recipe = _asset_recipe.provider_for_recipe
 

@@ -12,6 +12,7 @@ from .quadruped_preview_rig import build_rig
 from ..models import MeshPart, ObjectMesh
 
 PREVIEW_KEY = 'quadruped_v17_preview'
+REVISED_PREVIEW_KEY = 'quadruped_v18_preview'
 PREVIEW_PRESETS = {
     'standard': (70.,55.,24.),
     'tall': (76.,72.,17.),
@@ -19,15 +20,19 @@ PREVIEW_PRESETS = {
 }
 
 
-@lru_cache(maxsize=3)
-def _construction(preset):
+@lru_cache(maxsize=4)
+def _construction(preset, *, revised=False):
+    if type(revised) is not bool or (revised and preset != 'standard'):
+        raise ValueError('Revised preview supports Standard only')
     if preset not in PREVIEW_PRESETS:
         raise ValueError('Unsupported quadruped preview body preset')
-    data=build_complete(PREVIEW_PRESETS[preset])
-    mesh=ObjectMesh((MeshPart(PREVIEW_KEY,tuple(data['vertices']),tuple(data['faces']),tuple(data['uv'])),))
-    if data['recipe_identity']!='canine/17/rig-17':
+    key=REVISED_PREVIEW_KEY if revised else PREVIEW_KEY
+    identity='canine/18/rig-18' if revised else 'canine/17/rig-17'
+    data=build_complete(PREVIEW_PRESETS[preset], revised=revised)
+    mesh=ObjectMesh((MeshPart(key,tuple(data['vertices']),tuple(data['faces']),tuple(data['uv'])),))
+    if data['recipe_identity']!=identity:
         raise ValueError('Quadruped preview recipe mismatch')
-    skeleton,weights=build_rig(data,PREVIEW_KEY)
+    skeleton,weights=build_rig(data,key,revised=revised)
     return mesh,skeleton,weights
 
 
@@ -62,3 +67,16 @@ class QuadrupedPreviewProvider:
         if mesh!=expected:
             raise ValueError('Preview rig requires the exact generated neutral mesh')
         return weights
+
+
+class QuadrupedRevisedPreviewProvider(QuadrupedPreviewProvider):
+    key=REVISED_PREVIEW_KEY
+    label='Quadruped (Revised Experimental Preview)'
+    parameters=(Parameter('body_preset','Qualified Body Preset','standard',0,0,(
+        ('standard','Standard (70 x 55 x 24 cm)'),
+    )),)
+
+    def _resolve(self,values):
+        if set(values)!={'body_preset'} or values['body_preset']!='standard':
+            raise ValueError('Revised preview requires exact Standard preset')
+        return _construction('standard', revised=True)

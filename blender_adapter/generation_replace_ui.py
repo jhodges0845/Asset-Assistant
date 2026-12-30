@@ -64,10 +64,10 @@ class ASSET_ASSISTANT_OT_generate_replace_current(bpy.types.Operator):
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        from .core import CANINE_PREVIEW_KEY, canonical_provider_key
+        from .core import is_canine_preview_provider
         if previous is not None and (
-                canonical_provider_key(previous_type) == CANINE_PREVIEW_KEY or
-                settings.object_type == CANINE_PREVIEW_KEY):
+                is_canine_preview_provider(previous_type) or
+                is_canine_preview_provider(settings.object_type)):
             self.report({"ERROR"}, "Create the quadruped preview as a new asset; existing assets are preserved.")
             return {"CANCELLED"}
         result = bpy.ops.humanoid.generate_blockout()

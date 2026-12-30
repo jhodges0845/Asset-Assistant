@@ -223,8 +223,8 @@ def _inspect_generated_asset(root, expected_mesh=None):
         expected_mesh=expected_mesh,
     )
     has_rig, owns_rig = _rig_state(root, warnings)
-    from .core import CANINE_PREVIEW_KEY
-    if provider.key == CANINE_PREVIEW_KEY:
+    from .core import is_canine_preview_provider
+    if is_canine_preview_provider(provider.key):
         from .quadruped_preview_ownership import preview_geometry_exact, preview_rig_exact
         if owns_geometry and not preview_geometry_exact(root, provider, values):
             owns_geometry = False
@@ -270,6 +270,9 @@ def _check_plan_matches(root, plan):
     if plan.blockers:
         raise ValueError("Modification plan has blockers: " + "; ".join(plan.blockers))
     snapshot = inspect_generated_asset(root)
+    from .core import CANINE_REVISED_PREVIEW_KEY
+    if snapshot.provider_key == CANINE_REVISED_PREVIEW_KEY:
+        raise ValueError("Revised quadruped preview is neutral/manual rig only; create a new asset.")
     if snapshot.asset_id != plan.asset_id:
         raise ValueError("Modification plan no longer matches the selected asset.")
     if snapshot.provider_key != plan.provider_key:
@@ -439,8 +442,8 @@ def apply_parameter_modification(root, plan):
             obj.parent = root
             # Only the brand-new preview staging objects may be unlinked.
             # Leave existing artist collection memberships untouched.
-            from .core import CANINE_PREVIEW_KEY
-            if provider.key == CANINE_PREVIEW_KEY:
+            from .core import is_canine_preview_provider
+            if is_canine_preview_provider(provider.key):
                 for collection in tuple(staged.users_collection):
                     if collection != original_collection and collection in obj.users_collection:
                         collection.objects.unlink(obj)

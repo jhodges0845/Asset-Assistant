@@ -13,8 +13,9 @@ def smooth(t):return t*t*(3-2*t)
 def blend(a,b,t):return a+(b-a)*smooth(t)
 def bump(x):return 0. if abs(x)>=1 else (1-x*x)**2
 def adist(a,b):return abs((a-b+pi)%(2*pi)-pi)
-def build_complete(dim):
- d=build_torso(dim);L,H,W=d['dimensions'];h=24.;T=35.
+def build_complete(dim, *, revised=False):
+ if type(revised) is not bool:raise ValueError('Explicit preview revision required')
+ d=build_torso(dim,revised=revised);L,H,W=d['dimensions'];h=24.;T=35.
  v=d['vertices'];f=d['faces'];uv=d['uv'];g=d['groups'];ch=d['charts'];keys=d['keys'];idx={tuple(k):i for i,k in enumerate(keys)};z0=.89*H+.02
  capidx={side:[i for i,x in enumerate(ch)if x=='torso_cap_'+str(side)]for side in (0,24)}
  assert all(len(x)==32 for x in capidx.values())
@@ -94,7 +95,7 @@ def build_complete(dim):
    if sg<0:a=a[::-1];b=b[::-1]
    face(a,b,'ear.'+side,'ear_'+side+'_cap')
  # tail: 4 rump collar sections and 16 longitudinal sections incl .98 last finite ring.
- y0=-.48*L;delta=min(.10*H,.18*T);rb=min(.12*W,.09*H,.18*T);yb=y0-delta;zb=z0+.08*H
+ y0=d['rear_trunk_y_cm'] if revised else -.48*L;delta=min(.10*H,.18*T);rb=min(.12*W,.09*H,.18*T);yb=y0-delta;zb=z0+.08*H
  root=[idx['trunk',0,j]for j in range(32)];rings=[root];tlength=[0.]
  for k in range(1,5):
   t=k/4;cx=blend(.28*W,rb,t);cz=blend(.09*H,.85*rb,t);cy=y0-delta*t;cc=blend(z0,zb,t)
@@ -139,7 +140,7 @@ def build_complete(dim):
   U=lambda k:(.12+.07*cos(2*pi*k/32),.60+.07*sin(2*pi*k/32))
   face((ci,rings[-1][j],rings[-1][(j+1)%32]),((.12,.60),U(j),U(j+1)),'tail','tail_cap',slot)
  # Keep all prior source internals exact; product semantic ownership map only (no alterations to proven physical names).
- d['recipe_identity']='canine/17/rig-17'
+ d['recipe_identity']='canine/18/rig-18' if revised else 'canine/17/rig-17'
  d['product_semantic_side_map']={'left':'right','right':'left'}
  d['new_anchors']={'head_length_cm':h,'tail_length_cm':T,'head_base_y_cm':.48*L+.15*h,'nose_tip_y_cm':.48*L+1.15*h,'tail_base_y_cm':yb,'tail_tip_y_cm':yb-T,'ear_length_axis_cm':earlength,'ear_root_outward_min_cos':rootdot,'ear_root_ids':earroot}
  d['material_mask_intent']={'muzzle':'connected radial lip/nostril relief; UV semantic region','eye':'connected radial socket/lid relief; UV mask only','paws':'unchanged existing sole UV, semantic pad/digit/nail mask intent only; no material field or additional component'}

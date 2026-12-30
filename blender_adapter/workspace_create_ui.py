@@ -110,11 +110,13 @@ def _draw_generate(panel, context, ui, working_asset_ui):
     create.separator(factor=0.5)
 
     _draw_asset_tiles(create, settings, ui)
-    from .core import CANINE_PREVIEW_KEY
+    from .core import CANINE_PREVIEW_KEY, CANINE_REVISED_PREVIEW_KEY, is_canine_preview_provider
     preview = create.row(align=True)
     preview.prop_enum(settings, "object_type", CANINE_PREVIEW_KEY,
                       text="Experimental Quadruped Preview", icon="ARMATURE_DATA")
-    if settings.object_type == CANINE_PREVIEW_KEY:
+    preview.prop_enum(settings, "object_type", CANINE_REVISED_PREVIEW_KEY,
+                      text="Revised Experimental Preview", icon="ARMATURE_DATA")
+    if is_canine_preview_provider(settings.object_type):
         create.label(text="Opt-in neutral and manual rig only; no generated clips or managed export.", icon="INFO")
         create.label(text="Existing assets are never replaced by this preview.")
     if settings.object_type == "human":
@@ -149,8 +151,8 @@ def _draw_generate(panel, context, ui, working_asset_ui):
     action.scale_y = 2.0
     previous = getattr(settings, "target", None)
     previous_get = getattr(previous, "get", None)
-    preview_involved = (settings.object_type == CANINE_PREVIEW_KEY or
-                        (callable(previous_get) and previous_get("object_type") == CANINE_PREVIEW_KEY))
+    preview_involved = (is_canine_preview_provider(settings.object_type) or
+                        (callable(previous_get) and is_canine_preview_provider(previous_get("object_type"))))
     replacing = previous is not None and not preview_involved
     action.operator(
         "humanoid.generate_blockout" if preview_involved else "asset_assistant.generate_replace_current",

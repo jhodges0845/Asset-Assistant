@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Ordinary 52-bone preview rest rig; retain the tested 47-bone limb bind."""
-from math import cos, pi
+from math import cos, sin, pi
 from ..models import Bone, Skeleton, BoneWeight, SkinWeights
 from . import quadruped_preview_fore as fore, quadruped_preview_hind as hind
 from .quadruped_preview_torso import add, sub, mul, norm, unit, dot
@@ -54,8 +54,9 @@ def _tail_center(src, u):
     return (0.,src['new_anchors']['tail_base_y_cm']-35.*u,.89*H+.02+.08*H+.18*35.*_smooth(u))
 
 
-def build_rig(src, part_name):
+def build_rig(src, part_name, *, revised=False):
     """Build the same limb skin from topology and append neck/head/tail controls."""
+    if type(revised) is not bool:raise ValueError('Explicit preview revision required')
     L,H,W=src['dimensions'];z=.89*H
     bones=[Bone('trunk',(0,0,z),(0,0,z+1)),
            Bone('pelvis_axis',(0,-.24*L,z),(0,-.24*L,z+1),'trunk'),
@@ -90,13 +91,25 @@ def build_rig(src, part_name):
             if val>1e-15:w[name]=w.get(name,0.)+float(val)
         kind=key[0]
         if kind=='trunk':
-            t=max(0.,min(1.,(key[1]-10)/4));put('pelvis_axis',1-t);put('rib_axis',t)
+            if revised:
+                t=max(0.,min(1.,(key[1]-8)/6));put('pelvis_axis',1-t);put('rib_axis',t)
+            else:
+                t=max(0.,min(1.,(key[1]-10)/4));put('pelvis_axis',1-t);put('rib_axis',t)
         elif kind=='head_ring':
             t=head_stations[key[1]]
-            if t<=.15:
-                a=_smooth(t/.15);put('rib_axis',1-a);put('neck',a)
+            if revised:
+                # Distributed raised-neck support. Three existing controls only;
+                # smooth nonnegative partition of unity, pure head by ear roots.
+                if t>=.35:
+                    put('head',1.)
+                else:
+                    a=_smooth(min(1.,t/.25));b=_smooth(max(0.,min(1.,(t-.15)/.20)))
+                    put('rib_axis',1-a);put('neck',a*(1-b));put('head',a*b)
             else:
-                a=_smooth(min(1.,(t-.15)/.10));put('neck',1-a);put('head',a)
+                if t<=.15:
+                    a=_smooth(t/.15);put('rib_axis',1-a);put('neck',a)
+                else:
+                    a=_smooth(min(1.,(t-.15)/.10));put('neck',1-a);put('head',a)
         elif kind in ('head_tip','ear','ear_tip'):
             put('head',1.)
         elif kind=='tail_ring':
@@ -137,6 +150,22 @@ def build_rig(src, part_name):
                     upper=2 if role=='fore' else 0;theta=(1+cos(2*pi*(j-4)/_N))/2
                     put(pr+names[5+2*upper],theta);put(pr+names[6+2*upper],1-theta)
                 else:raise ValueError('unexpected material row')
+                # Fixed symmetric local guide-share correction derived from
+                # the six exact old source gaits. Geometry, total guide weight,
+                # axis weight, distal bind and guide bones are unchanged.
+                # Same support 3..6 / caudal-lateral arc; zero at endpoints.
+                d=(j-13+8)%16-8
+                if revised and 2<row<7 and abs(d)<4:
+                    alpha=(0.17195743686692727 if role=='fore' else 0.7337023788969844)
+                    share=alpha*sin(pi*(row-2)/5)**2*cos(pi*d/8)**2
+                    station='triceps_belly' if role=='fore' else 'stifle_arc_1'
+                    cranial=pr+'guide.'+station+'.cranial'
+                    caudal=pr+'guide.'+station+'.caudal'
+                    transfer=w.get(caudal,0.)*share
+                    if transfer>1e-15:
+                        w[caudal]-=transfer
+                        put(cranial,transfer)
+
             else:raise ValueError('unknown material vertex '+repr(key))
         if not (1<=len(w)<=4 and abs(sum(w.values())-1.)<1e-12):
             raise ValueError('preview weights violate normalized four-influence contract')

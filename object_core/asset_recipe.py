@@ -10,14 +10,32 @@ from .providers.quadruped_anatomy import CANINE_V16_IDENTITY, resolve_canine_rec
 CANINE_V16_ASSET_IDENTITY = 'canine/16/rig-16'
 CANINE_PREVIEW_KEY = 'quadruped_v17_preview'
 CANINE_PREVIEW_ASSET_IDENTITY = 'canine/17/rig-17'
+CANINE_REVISED_PREVIEW_KEY = 'quadruped_v18_preview'
+CANINE_REVISED_PREVIEW_ASSET_IDENTITY = 'canine/18/rig-18'
+_PREVIEW_IDENTITIES = {CANINE_PREVIEW_KEY: CANINE_PREVIEW_ASSET_IDENTITY,
+                       CANINE_REVISED_PREVIEW_KEY: CANINE_REVISED_PREVIEW_ASSET_IDENTITY}
+
+
+def preview_recipe_identity(provider_key):
+    # Exact registered preview identity, or None; no aliases between revisions.
+    return _PREVIEW_IDENTITIES.get(canonical_provider_key(provider_key))
+
+
+def is_canine_preview_provider(provider_key):
+    return preview_recipe_identity(provider_key) is not None
+
+
+def is_canine_preview_identity(identity):
+    return identity in _PREVIEW_IDENTITIES.values()
 
 
 def effective_recipe_identity(provider_key, declared=None):
     """Resolve only a registered identity. None denotes omitted legacy metadata."""
-    if canonical_provider_key(provider_key) == CANINE_PREVIEW_KEY:
-        if declared != CANINE_PREVIEW_ASSET_IDENTITY:
+    preview = preview_recipe_identity(provider_key)
+    if preview is not None:
+        if declared != preview:
             raise ValueError('The quadruped preview requires its explicit recipe/rig identity')
-        return CANINE_PREVIEW_ASSET_IDENTITY
+        return preview
     if canonical_provider_key(provider_key) != 'quadruped':
         if declared is not None:
             raise ValueError('Canine recipe/rig identity does not match the provider')
