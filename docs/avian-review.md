@@ -131,3 +131,23 @@ Edited Avian saved scenes also pass the skin probe with `--packed-scene`; the
 existing `prepare_scene.gd` creates the scene once and refuses overwrites.
 Default/0.6 also passes without the original GLB or importer. See the acceptance
 document for reports and scope; final artistic approval is still separate.
+
+### Lean torso comparison (#415)
+
+Compare `default` with `lean-torso` at the same gait phase. The candidate
+changes width from 16 to 14 cm and height from 20 to 18 cm. Length, span
+and tail inputs stay fixed. Height also affects the support chain, so review
+feet and folded wings alongside the torso. This is a review sample only.
+
+Run each command in a fresh background Blender process after `--python`,
+repeating the render for `--view top` and `--sample default`.
+
+- `scripts/render_avian_review.py -- --sample lean-torso --pose walk --phase 0.325 --view side --output lean-side.png` (use `--no-denoise` on builds without a denoiser).
+- `scripts/review_avian_matrix.py -- --samples default lean-torso --output matrix.json`
+- `scripts/create_avian_motion_review.py -- --sample lean-torso --gait flight --output lean-flight.blend`
+- `scripts/export_avian_godot_review.py -- --sample lean-torso --posed-surface --output lean-godot`
+
+Check source-aligned playback as above. On Blender 4.3.2 both samples passed
+the sampled native matrix but exported Walk at 1.20833 s instead of 1.2 s.
+Keep the Godot duration check intact and use the supported Blender build
+for release evidence. Native pose checks alone do not establish engine playback.

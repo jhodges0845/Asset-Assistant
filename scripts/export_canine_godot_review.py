@@ -25,7 +25,12 @@ def main(provider_key='quadruped'):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--surface', action='store_true', help='Also sample 127-interval Blender skin-contact oracles')
-    parser.add_argument('--sample', choices=('default', 'contrasting', 'short-wide'), default='default')
+    if provider_key == 'avian':
+        from scripts.avian_review_samples import AVIAN_SAMPLE_NAMES, review_values
+        samples = AVIAN_SAMPLE_NAMES
+    else:
+        samples = ('default', 'contrasting', 'short-wide') if provider_key == 'quadruped' else ('default',)
+    parser.add_argument('--sample', choices=samples, default='default')
     parser.add_argument('--chest-amount',type=float,help='Avian powerful-chest edit before export')
     parser.add_argument('--edit-amount', type=float, help='Human broad-shoulder or Canine broad-chest edit')
     parser.add_argument('--posed-surface',action='store_true',help='Sample full evaluated surfaces for Godot')
@@ -45,17 +50,16 @@ def main(provider_key='quadruped'):
     args.output.mkdir(parents=True, exist_ok=True)
     provider = get_provider(provider_key)
     values = {p.key: p.default for p in provider.parameters}
-    if args.sample == 'contrasting':
+    if provider_key == 'avian':
+        if args.surface:
+            parser.error('Avian surface review requires --posed-surface')
+        values = review_values(args.sample)
+    elif args.sample == 'contrasting':
         values.update(body_length_cm=95, shoulder_height_cm=40, body_width_cm=28,
                       head_length_cm=30, tail_length_cm=50)
     elif args.sample == 'short-wide':
         values.update(body_length_cm=25, shoulder_height_cm=15, body_width_cm=55,
                       head_length_cm=8, tail_length_cm=5)
-    if provider_key == 'avian':
-        if args.surface or args.sample == 'short-wide':
-            parser.error('Avian uses default/contrasting pose review; canine surface probes are separate')
-        from scripts.avian_review_samples import review_values
-        values = review_values(args.sample)
     scene = bpy.data.scenes.new('Generated character Godot oracle')
     bpy.context.window.scene = scene
     scene.render.fps = 24
@@ -123,7 +127,7 @@ def main(provider_key='quadruped'):
     clips = {}
     for name, duration in (('Walk', 1.2), ('Idle', 4.), ('Flight',1.2) if provider_key == 'avian' else ('Run', run_duration)):
         action = activate_generated_action(root, name)
-        curves = action_curves(action, action.slots[0])
+        curves = action_curves(action, getattr(rig.animation_data, 'action_slot', None))
         intervals = max(len(c.keyframe_points) - 1 for c in curves)
         for curve in curves:
             for key in curve.keyframe_points:
