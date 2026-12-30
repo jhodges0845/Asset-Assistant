@@ -156,10 +156,10 @@ class AnimationExportTests(unittest.TestCase):
         self.scene.frame_start = 37
         active = self._generate_library()
         before = set(bpy.data.actions)
-        slot = self.rig.animation_data.action_slot
+        slot = getattr(self.rig.animation_data, 'action_slot', None)
         def snapshot(action):
             return tuple((tuple(key.co), tuple(key.handle_left), tuple(key.handle_right))
-                         for curve in action_curves(action, action.slots[0])
+                         for curve in action_curves(action, action.slots[0] if hasattr(action, 'slots') else None)
                          for key in curve.keyframe_points)
         originals = {action: snapshot(action) for action in generated_actions(self.root)}
         with self.assertRaisesRegex(RuntimeError, 'simulated exporter failure'):
@@ -172,13 +172,18 @@ class AnimationExportTests(unittest.TestCase):
                 raise RuntimeError('simulated exporter failure')
         self.assertEqual(set(bpy.data.actions), before)
         self.assertIs(self.rig.animation_data.action, active)
-        self.assertEqual(self.rig.animation_data.action_slot, slot)
+        self.assertEqual(getattr(self.rig.animation_data, 'action_slot', None), slot)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
         for action, keys in originals.items():
             self.assertEqual(snapshot(action), keys)
 
     def test_all_generated_clips_are_exported_to_glb(self):
         active = self._generate_library()
+        unrelated = active.copy()
+        unrelated.name = 'UnassignedArtistTake'
+        for key in list(unrelated.keys()):
+            if key.startswith('asset_assistant_'):
+                del unrelated[key]
         adapter = get_adapter('GODOT', asset_use='ANIMATED')
         path = Path(self.temp.name) / 'library.glb'
 
@@ -190,8 +195,9 @@ class AnimationExportTests(unittest.TestCase):
         self.assertEqual(len(animations), 2)
         self.assertEqual({animation.get('name') for animation in animations}, {'Idle', 'Walk'})
         durations = sorted(animation_duration(document, animation) for animation in animations)
-        self.assertAlmostEqual(durations[0], 1.2, delta=0.05)
-        self.assertAlmostEqual(durations[1], 4.0, delta=0.05)
+        self.assertAlmostEqual(durations[0], 1.2, delta=1e-5)
+        self.assertAlmostEqual(durations[1], 4.0, delta=1e-5)
+        self.assertIs(bpy.data.actions.get('UnassignedArtistTake'), unrelated)
         self.assertIs(self.rig.animation_data.action, active)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
 
