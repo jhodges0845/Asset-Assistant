@@ -26,7 +26,12 @@ def main(provider_key="quadruped"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--gait', choices=('idle','walk','run') if provider_key == 'human' else ('walk','run') if provider_key == 'quadruped' else ('idle','walk','flight'), default='walk')
-    parser.add_argument('--sample', choices=('default', 'contrasting', 'short-wide') if provider_key == 'quadruped' else ('default', 'contrasting'), default='default')
+    if provider_key == 'avian':
+        from scripts.avian_review_samples import AVIAN_SAMPLE_NAMES, review_values
+        samples = AVIAN_SAMPLE_NAMES
+    else:
+        samples = ('default', 'contrasting', 'short-wide') if provider_key == 'quadruped' else ('default', 'contrasting')
+    parser.add_argument('--sample', choices=samples, default='default')
     parser.add_argument('--render', action='store_true')
     parser.add_argument('--stills', action='store_true', help='Render four cycle phase PNGs')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
@@ -35,7 +40,9 @@ def main(provider_key="quadruped"):
     provider = get_provider(provider_key)
     label = {'quadruped':'Canine','avian':'Avian','human':'Human'}[provider_key]
     values = {p.key:p.default for p in provider.parameters}
-    if args.sample == 'contrasting':
+    if provider_key == 'avian':
+        values = review_values(args.sample)
+    elif args.sample == 'contrasting':
         from scripts.anatomy_baseline import SAMPLES
         values.update(SAMPLES[provider_key])
     elif args.sample == 'short-wide':

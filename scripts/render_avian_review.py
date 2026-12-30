@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import bpy
+from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -134,6 +135,7 @@ def main():
     parser.add_argument('--phase', type=float, default=0.)
     parser.add_argument('--strength', type=float, default=1.)
     parser.add_argument('--view', choices=('four-view', 'top', 'feet', 'side'), default='four-view')
+    parser.add_argument('--no-denoise', action='store_true', help='For Cycles builds without a denoiser')
     parser.add_argument('--samples', type=int, default=8)
     parser.add_argument('--resolution-x', type=int, default=1600)
     parser.add_argument('--resolution-y', type=int, default=600)
@@ -152,6 +154,8 @@ def main():
         part = MeshPart('avian-feet', part.vertices,
                         tuple(face for face in part.faces if set(face) <= leg_indices))
     material = sheets._configure_scene(args, part)
+    if args.no_denoise:
+        bpy.context.scene.cycles.use_denoising = False
     if args.view in ('top', 'feet', 'side'):
         # Reuse the review material/render setup, then frame one overhead bird.
         scene = bpy.context.scene
@@ -171,17 +175,14 @@ def main():
         camera.rotation_euler = (0, 0, 0)
         camera.data.ortho_scale = max(width, depth * args.resolution_x / args.resolution_y) * 1.12
         camera.data.clip_end = max(width, depth) * 5
-        sheets._add_lighting(center[2], width, high[2] - low[2])
         bpy.context.view_layer.update()
         if args.view == 'feet':
-            from mathutils import Vector
             span = max(width, depth)
             camera.location = (center[0] + span, center[1] + span, center[2] + span * .7)
             camera.rotation_euler = (Vector(center) - camera.location).to_track_quat('-Z', 'Y').to_euler()
             camera.data.ortho_scale = span * 1.7
             report['framing'] = 'Isolated leg surfaces; torso, wings and attachment bridges hidden for foot inspection.'
         elif args.view == 'side':
-            from mathutils import Vector
             camera.location = (high[0] + max(width, depth) * 2, center[1], center[2])
             camera.rotation_euler = (Vector(center) - camera.location).to_track_quat('-Z', 'Y').to_euler()
             camera.data.ortho_scale = max(depth, (high[2] - low[2]) * args.resolution_x / args.resolution_y) * 1.12
@@ -189,6 +190,16 @@ def main():
             sheets._validate_camera_frame(camera, [body], scene)
         else:
             sheets._validate_camera_frame(camera, [body], scene)
+        # The shared lights sit on the -Y side. Rotate their offsets into camera space
+        # so long folded birds cannot surround the lights or hide the key.
+        span = max(width, depth, high[2] - low[2])
+        sheets._add_lighting(0, span * 2, span)
+        for light in scene.objects:
+            if light.type == 'LIGHT':
+                x, y, z = light.location
+                offset = camera.rotation_euler.to_quaternion() @ Vector((x, z, -y))
+                light.location = Vector(center) + offset
+                sheets._look_at(light, center)
     report['view'] = args.view
     for mode in args.modes:
         sheets._configure_material(material, mode)

@@ -18,6 +18,7 @@ from blender_adapter.materials import prepare_materials
 from blender_adapter.targets import get_adapter
 from blender_adapter.workflow import add_basic_rig
 from object_core.objects import get_provider
+from scripts.avian_review_samples import review_values
 
 
 def read_glb(path):
@@ -31,6 +32,8 @@ def read_glb(path):
 
 @unittest.skipIf(bpy is None, 'requires Blender; use scripts/test_blender.py')
 class AvianExportTests(unittest.TestCase):
+    sample = 'default'
+
     def setUp(self):
         self.previous_scene = bpy.context.window.scene
         self.before = {name: set(getattr(bpy.data, name)) for name in
@@ -38,7 +41,7 @@ class AvianExportTests(unittest.TestCase):
         self.scene = bpy.data.scenes.new('AvianExportTest')
         bpy.context.window.scene = self.scene
         provider = get_provider('avian')
-        values = {field.key: field.default for field in provider.parameters}
+        values = review_values(self.sample)
         self.root = create_character(provider.mesh(values), name='AnimatedAvian', scene=self.scene)
         self.root['object_type'] = provider.key
         for key, value in values.items():
@@ -70,6 +73,13 @@ class AvianExportTests(unittest.TestCase):
         document = read_glb(result.filepath)
         animations = document.get('animations', [])
         self.assertEqual({animation.get('name') for animation in animations}, {'Idle', 'Walk', 'Flight'})
+        durations = {'Idle': 4.0, 'Walk': 1.2, 'Flight': 0.9}
+        for animation in animations:
+            times = [document['accessors'][s['input']] for s in animation['samplers']]
+            with self.subTest(sample=self.sample, clip=animation['name']):
+                self.assertAlmostEqual(min(t['min'][0] for t in times), 0.0, delta=1e-5)
+                self.assertAlmostEqual(max(t['max'][0] for t in times),
+                                       durations[animation['name']], delta=1e-5)
         self.assertTrue(document.get('skins'))
         self.assertTrue(document.get('meshes'))
         self.assertIs(self.rig.animation_data.action, self.active)
@@ -88,6 +98,10 @@ class AvianExportTests(unittest.TestCase):
         self.assertIn(b'Cluster', payload)
         self.assertIs(self.rig.animation_data.action, self.active)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
+
+
+class LeanAvianExportTests(AvianExportTests):
+    sample = 'lean-torso'
 
 
 if __name__ == '__main__':
