@@ -20,10 +20,10 @@ PREVIEW_PRESETS = {
 }
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def _construction(preset, *, revised=False):
-    if type(revised) is not bool or (revised and preset != 'standard'):
-        raise ValueError('Revised preview supports Standard only')
+    if type(revised) is not bool or (revised and preset not in ('standard','tall','compact')):
+        raise ValueError('Revised preview supports exactly Standard, Tall or Compact')
     if preset not in PREVIEW_PRESETS:
         raise ValueError('Unsupported quadruped preview body preset')
     key=REVISED_PREVIEW_KEY if revised else PREVIEW_KEY
@@ -43,9 +43,9 @@ class QuadrupedPreviewProvider:
     uses_skin_weights=True
     supports_idle=supports_locomotion=supports_run=supports_materials=False
     parameters=(Parameter('body_preset','Qualified Body Preset','standard',0,0,(
-        ('standard','Standard (70 × 55 × 24 cm)'),
-        ('tall','Tall (76 × 72 × 17 cm)'),
-        ('compact','Compact (64 × 46 × 31 cm)'),
+        ('standard','Standard (70 x 55 x 24 cm)'),
+        ('tall','Tall (76 x 72 x 17 cm)'),
+        ('compact','Compact (64 x 46 x 31 cm)'),
     )),)
     # Region names are retained for model context but semantic edits remain disabled.
     semantic_targets=QUADRUPED_SEMANTIC_TARGETS
@@ -74,9 +74,11 @@ class QuadrupedRevisedPreviewProvider(QuadrupedPreviewProvider):
     label='Quadruped (Revised Experimental Preview)'
     parameters=(Parameter('body_preset','Qualified Body Preset','standard',0,0,(
         ('standard','Standard (70 x 55 x 24 cm)'),
+        ('tall','Tall (76 x 72 x 17 cm)'),
+        ('compact','Compact (64 x 46 x 31 cm)'),
     )),)
 
     def _resolve(self,values):
-        if set(values)!={'body_preset'} or values['body_preset']!='standard':
-            raise ValueError('Revised preview requires exact Standard preset')
-        return _construction('standard', revised=True)
+        if set(values)!={'body_preset'} or not isinstance(values['body_preset'],str) or values['body_preset'] not in ('standard','tall','compact'):
+            raise ValueError('Revised preview requires exact Standard, Tall or Compact preset')
+        return _construction(values['body_preset'], revised=True)
