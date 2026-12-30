@@ -80,7 +80,17 @@ def _f32(value) -> bytes:
     return struct.pack("<f", float(value))
 
 
-def _content(root, body, rig) -> bytes:
+def _edge_rows_v2(mesh) -> list[list[int | bool]]:
+    from object_core.precision_neutral_edges import (
+        NeutralEdgeObservationError, canonical_directed_edge_rows,
+    )
+    try:
+        return canonical_directed_edge_rows(mesh)
+    except NeutralEdgeObservationError as exc:
+        raise NeutralObservationError(str(exc)) from exc
+
+
+def _content(root, body, rig, *, version: int = 1) -> bytes:
     mesh = body.data
     bones = []
     for bone in sorted(rig.data.bones, key=lambda item: item.name):
@@ -98,7 +108,7 @@ def _content(root, body, rig) -> bytes:
         })
     groups = [group.name for group in body.vertex_groups]
     document = {
-        "schema": "asset-assistant/precision-neutral-content/v1",
+        "schema": f"asset-assistant/precision-neutral-content/v{version}",
         "objects": [{"name": obj.name, "type": obj.type,
                      "parent": obj.parent.name if obj.parent else None,
                      "basis": _matrix(obj.matrix_basis),
@@ -106,8 +116,9 @@ def _content(root, body, rig) -> bytes:
                      "world": _matrix(obj.matrix_world)}
                     for obj in (root, body, rig)],
         "vertices": [_vector(vertex.co) for vertex in mesh.vertices],
-        "edges": [[*edge.vertices, bool(edge.use_seam), bool(edge.use_edge_sharp)]
-                  for edge in mesh.edges],
+        "edges": (_edge_rows_v2(mesh) if version == 2 else
+                  [[*edge.vertices, bool(edge.use_seam), bool(edge.use_edge_sharp)]
+                   for edge in mesh.edges]),
         "faces": [[list(face.vertices), bool(face.use_smooth), face.material_index]
                   for face in mesh.polygons],
         "uv": [{"name": layer.name, "values": [_vector(item.uv) for item in layer.data]}
@@ -124,7 +135,7 @@ def _content(root, body, rig) -> bytes:
     return _canonical(document)
 
 
-def observe_neutral_preview(root, scene) -> NeutralObservation:
+def _observe_neutral_preview(root, scene, *, version: int) -> NeutralObservation:
     """Measure an untouched neutral in an isolated Blender scene, without edits.
 
     Refuse arbitrary/extra scene objects, Actions and unsupported providers.
@@ -134,6 +145,7 @@ def observe_neutral_preview(root, scene) -> NeutralObservation:
     """
     import bpy
 
+    _require(version in (1, 2), "Unsupported neutral observation version")
     _require(root is not None and scene is not None and root.type == "EMPTY"
              and root.parent is None and root.get("object_type") == CANINE_PREVIEW_KEY,
              "Unsupported neutral preview provider")
@@ -221,9 +233,9 @@ def observe_neutral_preview(root, scene) -> NeutralObservation:
         "coordinate_scale": _float(scale),
         "fps": 24,
     })
-    content = _content(root, body, rig)
+    content = _content(root, body, rig, version=version)
     ownership = _canonical({
-        "schema": "asset-assistant/precision-neutral-ownership/v1",
+        "schema": f"asset-assistant/precision-neutral-ownership/v{version}",
         "provider": snapshot.provider_key,
         "identity": snapshot.recipe_identity,
         "objects": sorted(obj.name for obj in (root, body, rig)),
@@ -234,3 +246,18 @@ def observe_neutral_preview(root, scene) -> NeutralObservation:
         "content_sha256": hashlib.sha256(content).hexdigest(),
     })
     return NeutralObservation(recipe, content, ownership)
+
+
+def observe_neutral_preview(root, scene) -> NeutralObservation:
+    """Frozen v1 observation; never silently upgrade or fall back."""
+    return _observe_neutral_preview(root, scene, version=1)
+
+
+def observe_neutral_preview_v2(root, scene) -> NeutralObservation:
+    """Explicit v2 observation with canonical directed edge enumeration.
+
+    New content/ownership domains require separately reviewed registry
+    identity and proof. Recipe bytes are unchanged; no authority is granted.
+    This function never loads, modifies, or selects any registry.
+    """
+    return _observe_neutral_preview(root, scene, version=2)
