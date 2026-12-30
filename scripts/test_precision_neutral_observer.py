@@ -11,6 +11,7 @@ from pathlib import Path
 import hashlib
 import json
 import struct
+import tempfile
 import bpy
 import bmesh
 
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import blender_adapter
 from blender_adapter.precision_neutral_observer import (
-    NeutralObservationError, observe_neutral_preview,
+    NeutralObservationError, observe_neutral_preview, observe_neutral_preview_v2,
 )
 from blender_adapter.targets import recipe_export_issues
 
@@ -68,6 +69,8 @@ def state():
             row.extend([obj.data.as_pointer(),
                         [tuple(v.co) for v in obj.data.vertices],
                         [tuple(p.vertices) for p in obj.data.polygons],
+                        [(tuple(e.vertices), e.use_seam, e.use_edge_sharp) for e in obj.data.edges],
+                        [(loop.vertex_index, loop.edge_index) for loop in obj.data.loops],
                         [[(g.group, g.weight) for g in v.groups] for v in obj.data.vertices],
                         [(u.name, [tuple(e.uv) for e in u.data]) for u in obj.data.uv_layers],
                         [(m.name, m.type, m.show_viewport, m.show_render) for m in obj.modifiers]])
@@ -96,13 +99,14 @@ def state():
 
 def rejected(root, scene):
     before = state()
-    try:
-        observe_neutral_preview(root, scene)
-    except (NeutralObservationError, ValueError):
-        pass
-    else:
-        raise AssertionError("Edited or unsupported fixture was accepted")
-    assert state() == before, "Observer mutated rejected scene"
+    for observer in (observe_neutral_preview, observe_neutral_preview_v2):
+        try:
+            observer(root, scene)
+        except (NeutralObservationError, ValueError):
+            pass
+        else:
+            raise AssertionError("Edited or unsupported fixture was accepted")
+        assert state() == before, "Observer mutated rejected scene"
 
 
 try:
@@ -122,6 +126,39 @@ try:
     before = state()
     assert observe_neutral_preview(root, scene) == first and state() == before
     print("independent fresh generation observation: PASS")
+
+    # Same neutral serialized to a newly owned private library and appended.
+    # V1 bytes remain explicit; v2 alone canonicalizes the directed edge order.
+    first_v2 = observe_neutral_preview_v2(root, scene)
+    assert first_v2.recipe == first.recipe
+    assert first_v2.content_sha256 != first.content_sha256
+    assert first_v2.ownership_sha256 != first.ownership_sha256
+    before = state()
+    with tempfile.TemporaryDirectory(prefix="asset-assistant-neutral-v2-") as directory:
+        snapshot = Path(directory) / "neutral.blend"
+        names = sorted(obj.name for obj in (root, body, rig))
+        bpy.data.libraries.write(str(snapshot), {root, body, rig})
+        assert state() == before, "Library write changed disposable neutral"
+        for obj in (root, body, rig):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        with bpy.data.libraries.load(str(snapshot), link=False) as (source, dest):
+            assert sorted(source.objects) == names and not source.actions
+            dest.objects = list(source.objects)
+        for obj in dest.objects:
+            scene.collection.objects.link(obj)
+        root, = (obj for obj in dest.objects if obj.type == "EMPTY")
+        body, = (obj for obj in dest.objects if obj.type == "MESH")
+        rig, = (obj for obj in dest.objects if obj.type == "ARMATURE")
+        scene.humanoid_settings.target = root
+        bpy.context.view_layer.update()
+        before = state()
+        captured_v1 = observe_neutral_preview(root, scene)
+        captured_v2 = observe_neutral_preview_v2(root, scene)
+        assert captured_v2 == first_v2 and state() == before
+        assert json.loads(captured_v1.content)["schema"].endswith("/v1")
+        assert json.loads(captured_v2.content)["schema"].endswith("/v2")
+        assert json.loads(captured_v2.ownership)["schema"].endswith("/v2")
+    print("explicit v2 save/append edge order parity and frozen v1 domain: PASS")
 
     root, body, rig, scene = fresh("compact")
     before = state()
@@ -216,6 +253,6 @@ try:
     root["object_type"] = "quadruped"
     rejected(root, scene)
     print("unsupported provider: PASS")
-    print("PRECISION_NEUTRAL_OBSERVER_PASS", json.dumps({"cases": 15, "digests": digest, "compact_recipe": compact.recipe_sha256}))
+    print("PRECISION_NEUTRAL_OBSERVER_PASS", json.dumps({"cases": 16, "v2_content": first_v2.content_sha256, "v2_ownership": first_v2.ownership_sha256, "digests": digest, "compact_recipe": compact.recipe_sha256}))
 finally:
     blender_adapter.unregister()
