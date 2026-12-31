@@ -33,6 +33,11 @@ def worker(archive, isolated):
     addon = sys.modules['humanoid_blender']
     Path(addon.__file__).resolve().relative_to(installed.resolve())
     assert addon_utils.check('humanoid_blender') == (True, True)
+    from humanoid_blender import precision_avian_grid_host, precision_avian_grid_ui
+    from humanoid_blender.object_core import precision_companion_dispatch
+    assert precision_avian_grid_host._INSTALLED_HOST is None and not precision_avian_grid_host.available()
+    assert precision_companion_dispatch._INSTALLED_BINDING is None
+    assert bpy.app.handlers.load_pre.count(precision_avian_grid_ui._clear_on_load) == 1
     assert bpy.ops.humanoid.generate_blockout() == {'FINISHED'}
     asset = bpy.context.view_layer.objects.active
     meshes = tuple(obj for obj in asset.children if obj.type == 'MESH')
@@ -65,11 +70,15 @@ def worker(archive, isolated):
         assert bpy.ops.preferences.addon_disable(module='humanoid_blender') == {'FINISHED'}
         assert addon_utils.check('humanoid_blender') == (False, False)
         assert not hasattr(bpy.types.Scene, 'humanoid_settings')
+        assert precision_avian_grid_host._INSTALLED_HOST is None
+        assert precision_avian_grid_ui._clear_on_load not in bpy.app.handlers.load_pre
         preserved()
         if _ == 0:
             restart('disabled')
         assert bpy.ops.preferences.addon_enable(module='humanoid_blender') == {'FINISHED'}
         assert addon_utils.check('humanoid_blender') == (True, True)
+        assert precision_avian_grid_host._INSTALLED_HOST is None and not precision_avian_grid_host.available()
+        assert bpy.app.handlers.load_pre.count(precision_avian_grid_ui._clear_on_load) == 1
         preserved()
 
     # Same-build replacement exercises overwrite/registration, not version migration.

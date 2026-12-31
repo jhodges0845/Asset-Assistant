@@ -61,61 +61,171 @@ jobs:
           # The added Windows-only modules have independent >=90% gates
           # on the actual Windows runner below; no code is left unmeasured.
           python -m coverage report --show-missing
-          python -m coverage report --show-missing --fail-under=90 --omit='object_core/precision_owned_job_win32.py,object_core/precision_synthetic_supervisor.py,object_core/precision_owned_scratch_win32.py,object_core/precision_owned_scratch.py,object_core/precision_scalar_synthetic_supervisor.py,object_core/precision_owned_job_guard.py,object_core/precision_system_root.py,object_core/precision_atomic_snapshot_synthetic_supervisor.py'
+          python -m coverage report --show-missing --fail-under=90 --omit='object_core/precision_owned_job_win32.py,object_core/precision_synthetic_supervisor.py,object_core/precision_owned_scratch_win32.py,object_core/precision_owned_scratch.py,object_core/precision_scalar_synthetic_supervisor.py,object_core/precision_owned_job_guard.py,object_core/precision_system_root.py,object_core/precision_atomic_snapshot_synthetic_supervisor.py,object_core/precision_avian_owned_work.py'
 
   precision-package-io-windows:
     name: Precision package I/O (Windows)
     runs-on: windows-latest
-    timeout-minutes: 5
+    # Includes immutable checkout/runtime proof and isolated account cleanup;
+    # child execution remains independently capped at 180 seconds.
+    timeout-minutes: 10
     steps:
-      - name: Check out repository
+      - name: Verify same-repository hosted event and record job clock
+        shell: powershell
+        env:
+          AA_CI_PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          AA_CI_PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          AA_CI_PR_HEAD_OWNER_ID: ${{ github.event.pull_request.head.repo.owner.id }}
+          AA_CI_PR_BASE_OWNER_ID: ${{ github.event.pull_request.base.repo.owner.id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $start = ([double]([System.Diagnostics.Stopwatch]::GetTimestamp())) / ([double]([System.Diagnostics.Stopwatch]::Frequency))
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+              $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'jhodges0845/Asset-Assistant' -or
+              $env:GITHUB_REPOSITORY_ID -ne '1358664342' -or $env:GITHUB_REPOSITORY_OWNER_ID -ne '41268044' -or
+              $env:GITHUB_JOB -ne 'precision-package-io-windows' -or
+              $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA) {
+            throw 'Unsupported or ambiguous hosted precision CI identity'
+          }
+          $ref = $env:GITHUB_REF
+          $direct = $env:GITHUB_WORKFLOW -ceq 'Tests' -and $env:GITHUB_WORKFLOW_REF -ceq "$env:GITHUB_REPOSITORY/.github/workflows/tests.yml@$ref"
+          $release = $env:GITHUB_WORKFLOW -ceq 'Release' -and $env:GITHUB_WORKFLOW_REF -ceq "$env:GITHUB_REPOSITORY/.github/workflows/release.yml@$ref"
+          $branch = $env:GITHUB_REF_TYPE -ceq 'branch' -and $env:GITHUB_REF_NAME -cin @('main','visual-testing') -and $ref -ceq "refs/heads/$env:GITHUB_REF_NAME"
+          $tag = ($env:GITHUB_REF_TYPE -ceq 'tag' -and $env:GITHUB_REF_NAME -cmatch '^v[0-9][A-Za-z0-9._+-]{0,63}$' -and
+                  -not $env:GITHUB_REF_NAME.Contains('..') -and -not $env:GITHUB_REF_NAME.EndsWith('.') -and
+                  -not $env:GITHUB_REF_NAME.EndsWith('.lock') -and $ref -ceq "refs/tags/$env:GITHUB_REF_NAME")
+          $mode = $null
+          if ($env:GITHUB_EVENT_NAME -ceq 'pull_request') {
+            if ($direct -and $env:GITHUB_REF_TYPE -ceq 'branch' -and $ref -cmatch '^refs/pull/[1-9][0-9]{0,9}/merge$' -and
+                $ref -ceq "refs/pull/$env:GITHUB_REF_NAME" -and $env:GITHUB_BASE_REF -cin @('main','visual-testing') -and
+                -not [string]::IsNullOrEmpty($env:GITHUB_HEAD_REF) -and
+                $env:AA_CI_PR_HEAD_REPO_ID -eq '1358664342' -and $env:AA_CI_PR_BASE_REPO_ID -eq '1358664342' -and
+                $env:AA_CI_PR_HEAD_OWNER_ID -eq '41268044' -and $env:AA_CI_PR_BASE_OWNER_ID -eq '41268044') {
+              $mode = 'same_repo_pr'
+            }
+          } elseif ([string]::IsNullOrEmpty($env:GITHUB_HEAD_REF) -and [string]::IsNullOrEmpty($env:GITHUB_BASE_REF)) {
+            if ($env:GITHUB_EVENT_NAME -ceq 'push') {
+              if ($direct -and $branch) { $mode = 'same_repo_branch_push' }
+              elseif ($release -and $tag) { $mode = 'same_repo_release_tag' }
+            } elseif ($env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and ($branch -or $tag)) {
+              if ($direct) { $mode = 'same_repo_tests_dispatch' }
+              elseif ($release) { $mode = 'same_repo_release_dispatch' }
+            }
+          }
+          if (-not $mode) { throw 'Unsupported same-repository precision CI event (no account attempted)' }
+          $event = $env:GITHUB_EVENT_PATH
+          $tempPrefix = $env:RUNNER_TEMP.TrimEnd('\') + '\'
+          if (-not [IO.Path]::IsPathRooted($event) -or [IO.Path]::GetFullPath($event) -ne $event -or
+              -not $event.StartsWith($tempPrefix,[StringComparison]::OrdinalIgnoreCase) -or
+              [IO.Path]::GetFileName($event) -ne 'event.json') {
+            throw 'Unsupported hosted event payload'
+          }
+          $root = [IO.Path]::GetPathRoot($event)
+          $item = Get-Item -LiteralPath $root -Force
+          if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected hosted event payload ancestry'
+          }
+          $parts = $event.Substring($root.Length).Split('\')
+          $current = $root
+          for ($i = 0; $i -lt $parts.Length; $i++) {
+            $current = Join-Path $current $parts[$i]
+            $item = Get-Item -LiteralPath $current -Force
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($item.PSIsContainer -ne ($i -lt $parts.Length - 1))) {
+              throw 'Unexpected hosted event payload ancestry'
+            }
+          }
+          if ($item.Length -le 0 -or $item.Length -gt 1048576) { throw 'Unsupported hosted event payload size' }
+          $eventDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $event).Hash.ToLowerInvariant()
+          # The privileged helper repeats full event payload/merge-parent checks;
+          # no fork or ambiguous workflow executes any repository helper here.
+          "AA_CI_CONTEXT_MODE=$mode" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AA_CI_EVENT_SHA256=$eventDigest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AA_CI_JOB_MONOTONIC=$($start.ToString('R',[System.Globalization.CultureInfo]::InvariantCulture))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Check out exact event commit without persisted credentials
         uses: actions/checkout@v4
-
-      - name: Set up Python
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Set up qualified Python runtime
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-
-      # Same pinned coverage tooling as the existing core check.
-      - name: Install coverage tooling
-        run: python -m pip install coverage==7.17.0
-
-      # Synthetic fixtures only; no installed tools or payload.
-      - name: Test precision package I/O and NTFS junctions
-        run: python -m coverage run --source=object_core.precision_win32_io,object_core.precision_package_io,object_core.precision_owned_job_win32,object_core.precision_synthetic_supervisor,object_core.precision_owned_scratch_win32,object_core.precision_owned_scratch,object_core.precision_scalar_synthetic_supervisor,object_core.precision_owned_job_guard,object_core.precision_system_root,object_core.precision_atomic_snapshot_synthetic_supervisor,object_core.precision_snapshot_receipt -m unittest discover -s tests/core -p "test_precision*.py" -v
-
-      - name: Require Win32 helper line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_win32_io.py
-
-      - name: Require package I/O line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_package_io.py
-
-      - name: Require owned Job Object helper line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_owned_job_win32.py
-
-      - name: Require synthetic supervisor line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_synthetic_supervisor.py
-
-      - name: Require native owned scratch line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_owned_scratch_win32.py
-
-      - name: Require scratch lease and binding line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_owned_scratch.py
-
-      - name: Require scalar synthetic supervisor line coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_scalar_synthetic_supervisor.py
-
-      - name: Require exact owned root guard coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_owned_job_guard.py
-
-      - name: Require canonical Windows system path coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_system_root.py
-
-      - name: Require atomic snapshot synthetic supervisor coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_atomic_snapshot_synthetic_supervisor.py
-
-      - name: Require snapshot receipt coverage
-        run: python -m coverage report --show-missing --fail-under=90 object_core/precision_snapshot_receipt.py
+          python-version: "3.12.10"
+      - name: Verify raw helper provenance and require isolated standard-user precision suite
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:AA_CI_CONTEXT_MODE -cnotin @('same_repo_pr','same_repo_branch_push','same_repo_release_tag','same_repo_tests_dispatch','same_repo_release_dispatch')) {
+            throw 'Missing same-repository context proof'
+          }
+          function Assert-OrdinaryFile([string]$value) {
+            if (-not [IO.Path]::IsPathRooted($value) -or [IO.Path]::GetFullPath($value) -ne $value) {
+              throw 'Unexpected executable or helper path'
+            }
+            $root = [IO.Path]::GetPathRoot($value)
+            $item = Get-Item -LiteralPath $root -Force
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'Unexpected executable or helper ancestry'
+            }
+            $parts = $value.Substring($root.Length).Split('\')
+            $current = $root
+            for ($i = 0; $i -lt $parts.Length; $i++) {
+              $current = Join-Path $current $parts[$i]
+              $item = Get-Item -LiteralPath $current -Force
+              if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                  ($item.PSIsContainer -ne ($i -lt $parts.Length - 1))) {
+                throw 'Unexpected executable or helper ancestry'
+              }
+            }
+            return $item
+          }
+          $workspace = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
+          $helper = Join-Path $workspace 'scripts\ci_windows_precision.py'
+          $helperInfo = Assert-OrdinaryFile $helper
+          if ($helperInfo.Length -le 0 -or $helperInfo.Length -gt 262144) { throw 'Unsupported helper size' }
+          $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+          if ($programFiles -cne 'C:\Program Files' -or $env:ProgramFiles -cne $programFiles) {
+            throw 'Unqualified native Program Files root'
+          }
+          $git = Join-Path $programFiles 'Git\cmd\git.exe'
+          $gitInfo = Assert-OrdinaryFile $git
+          $commands = @(Get-Command -Name $git -CommandType Application -ErrorAction Stop)
+          if ($commands.Count -ne 1 -or $commands[0].Source -isnot [string] -or
+              $commands[0].Source -cne $git -or $gitInfo.Length -le 0) {
+            throw 'Unqualified exact hosted Git application'
+          }
+          if ($git.StartsWith($workspace.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Repository-local Git executable unsupported'
+          }
+          if (Get-ChildItem Env: | Where-Object {$_.Name -like 'GIT_*' -and $_.Name -notin @('GIT_OPTIONAL_LOCKS','GIT_TERMINAL_PROMPT')}) {
+            throw 'Unexpected Git environment override'
+          }
+          $env:GIT_OPTIONAL_LOCKS = '0'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $gitVersion = (& $git --version 2>$null | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $gitVersion -cne 'git version 2.56.1.windows.2') {
+            throw 'Unqualified hosted Git executable'
+          }
+          $head = (& $git --no-pager -C $workspace rev-parse HEAD 2>$null | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Checkout event SHA mismatch' }
+          $expected = (& $git --no-pager -C $workspace rev-parse HEAD:scripts/ci_windows_precision.py 2>$null | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $expected -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing exact helper Git blob' }
+          $raw = (& $git --no-pager -C $workspace hash-object --no-filters -- $helper 2>$null | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $raw -cne $expected) { throw 'Raw privileged helper differs from event Git blob' }
+          $env:AA_CI_HELPER_GIT_SHA = $raw
+          $env:AA_CI_GIT_EXE = $git
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          $null = Assert-OrdinaryFile $python
+          if ($python -ne 'C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe') {
+            throw 'Unqualified Python runtime executable'
+          }
+          # Exact 174-test suite, one historical skip and each of the original
+          # twelve >=90% coverage reports are enforced by the isolated helper.
+          & $python -I -B $helper
+          exit $LASTEXITCODE
 
   blender-tests:
     name: Blender integration tests (${{ matrix.version }})

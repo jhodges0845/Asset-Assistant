@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,23 @@ class ReleasePackageTests(unittest.TestCase):
 
             with ZipFile(output) as archive:
                 names = archive.namelist()
+
+            with ZipFile(output) as archive:
+                expected_data={
+                    "humanoid_blender/avian_grid_data/registry.json":"6be2e6035956dc0c75dc8017248574ffaa2e86a8cb3caa836c3ef3869d49191a",
+                    "humanoid_blender/avian_grid_data/profiles/avian-v17-default-source-grid/grid-profile.json":"9078f3452489f8d489811150002d838e2f4ef05cf341d0e9f378d9cba162deb6",
+                    "humanoid_blender/avian_grid_data/profiles/avian-v17-lean-torso-source-grid/grid-profile.json":"c73a062a1a975edbeb335bd3d3384989e1fb9ba40a7d68cfcc62ed920e6b1c7e",
+                }
+                expected_scripts={
+                    "humanoid_blender/avian_grid_runtime/canine_import.gd":"42c86310694f9c649d6c968f61fbfecad16da0f6d7d0da618c1a4fa51e385074",
+                    "humanoid_blender/avian_grid_runtime/prepare.gd":"e729da31c2f130a181784da2233f77ae6f8d33bc2154a5f67dc83a47047bc7d6",
+                    "humanoid_blender/avian_grid_runtime/project.godot":"87f35cd9fa8bd52d26097c239fdd54a8d48ff5bd4ff02c78a4809174fcd2bb72",
+                    "humanoid_blender/avian_grid_runtime/semantic.gd":"82750f1f1ae3c0cad7e467ea442a3b03ed61dbf1afbf69aa145fa8e52655b728",
+                }
+                for prefix,expected in (("humanoid_blender/avian_grid_data/",expected_data),("humanoid_blender/avian_grid_runtime/",expected_scripts)):
+                    self.assertEqual({n for n in names if n.startswith(prefix)},set(expected))
+                    self.assertEqual({n:hashlib.sha256(archive.read(n)).hexdigest() for n in expected},expected)
+                self.assertFalse(any(n.endswith((".exe",".dll",".glb",".scn",".zip")) for n in names))
 
             required = {
                 "humanoid_blender/__init__.py",

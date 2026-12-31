@@ -112,3 +112,39 @@ After building, run the isolated package check in a separate Blender process:
 This check extracts the ZIP into a temporary folder and loads the bundled
 add-on in isolation. It exercises generation, rigging, animation, validation
 and export. Look for `PACKAGED_ADDON_OK` in the Blender console.
+
+### Experimental prepared Avian scenes (Godot 4.8 on Windows)
+
+Ordinary GLB export and the original Avian generator remain unchanged. Default
+Godot 30 FPS import did not pass the exact sampled precision check for the two
+qualified Avian presets. The optional prepared scene path is a separate choice,
+not an automatic conversion or fallback.
+
+With the exact supported Windows Blender 5.2.1 LTS build, choose Godot as the
+output target and generate the original 42 × 16 × 20 cm Avian or the optional
+42 × 14 × 18 cm lean torso, with its generated Walk, Idle and Flight clips at
+the qualified default settings. In the experimental row, select the official
+Godot 4.8 stable Windows standard executable and enable the companion for this
+session. The executable and build-owned resources are verified; no engine is
+started on enable. A Godot 4.7.2 or .NET executable is not a substitute.
+Nothing is downloaded, installed or enabled automatically.
+Prepared scenes require an ordinary local Blender temporary folder with space
+for the complete fixed owned scratch path. An unusually long path is rejected
+before preparing any files; ordinary GLB export is still available. If needed,
+choose a shorter local Blender temporary folder yourself. The companion never
+changes Blender preferences, selects another folder, or weakens file checks.
+
+Choose Export Prepared Scene (.scn) and a new local filename. The companion
+writes a standalone Godot scene only after checking the live generated mesh,
+rig, ownership, source clips and the actual freshly prepared resource graph.
+The saved scene opens in a compatible Godot project and contains the named
+animations without the source GLB or private verification files. Existing
+destination files are not replaced. Artist edits, other dimensions or
+unqualified timing/source settings are refused rather than silently falling
+back. The companion does not change the default model or overwrite the
+generated asset. Disable it when no longer needed; it also clears on addon
+unregister or opening a different .blend file.
+
+These are exact, sample-qualified experimental profiles, not a generic
+continuous-motion or all-platform guarantee. Optional lean shape approval and
+visual review of gait are separate from numerical validation.

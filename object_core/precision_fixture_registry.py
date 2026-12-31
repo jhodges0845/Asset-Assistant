@@ -25,6 +25,7 @@ BACKENDS = frozenset({
     "direct_native_skin",
     "scalar64_raw_cubic",
     "deterministic_source_law",
+    "avian_source_grid",
 })
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9_.-]{0,95}\Z")
