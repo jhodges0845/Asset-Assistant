@@ -87,6 +87,21 @@ get_security_control = api(A, "GetSecurityDescriptorControl",
 get_acl_info = api(A, "GetAclInformation", [P, P, DWORD, C.c_int], BOOL)
 get_ace = api(A, "GetAce", [P, DWORD, C.POINTER(P)], BOOL)
 create_well_known_sid = api(A, "CreateWellKnownSid", [DWORD, P, P, C.POINTER(DWORD)], BOOL)
+convert_sddl = api(A, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                   [W.LPCWSTR, DWORD, C.POINTER(P), C.POINTER(DWORD)], BOOL)
+valid_descriptor = api(A, "IsValidSecurityDescriptor", [P], BOOL)
+descriptor_length = api(A, "GetSecurityDescriptorLength", [P], DWORD)
+descriptor_owner = api(A, "GetSecurityDescriptorOwner", [P, C.POINTER(P), C.POINTER(BOOL)], BOOL)
+descriptor_dacl = api(A, "GetSecurityDescriptorDacl",
+                      [P, C.POINTER(BOOL), C.POINTER(P), C.POINTER(BOOL)], BOOL)
+
+
+class ScratchSecurityAttributes(C.Structure):
+    _fields_ = [("length", DWORD), ("descriptor", P), ("inherit_handle", BOOL)]
+
+
+create_directory = api(K, "CreateDirectoryW",
+                       [W.LPCWSTR, C.POINTER(ScratchSecurityAttributes)], BOOL)
 
 
 class SidAttr(C.Structure):
@@ -1503,10 +1518,22 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
                     "Exact per-module coverage gate not observed")
 
 
-def scratch_dacl_read_only(root, parent_sid, deadline):
-    # Query only the newly created, exactly scoped empty scratch. Never emit
-    # raw paths, SIDs, account names, token or security descriptor bytes.
+def bounded_scratch_dacl_metadata(owner, dacl, descriptor, parent_sid, deadline):
+    # Both a native SDDL descriptor and queried descriptor must be validated
+    # and bounded before any SID or ACE read; no raw values are emitted.
     phase_check(deadline)
+    require(owner.value and dacl.value and descriptor.value and valid_descriptor(descriptor),
+            "Invalid diagnostic scratch security descriptor")
+    size = descriptor_length(descriptor)
+    require(20 <= size <= 4096 and descriptor.value <= owner.value <= descriptor.value + size - 8
+            and descriptor.value <= dacl.value <= descriptor.value + size - 8,
+            "Diagnostic scratch descriptor boundary invalid")
+    owner_count = C.c_ubyte.from_address(owner.value + 1).value
+    owner_length = 8 + 4 * owner_count
+    require(8 <= owner_length <= 68 and owner.value + owner_length <= descriptor.value + size,
+            "Diagnostic scratch owner SID boundary invalid")
+    owner_sid = sid_bytes(owner)
+    require(len(owner_sid) == owner_length, "Diagnostic scratch owner SID length invalid")
     expected = {"system": well_known_sid(22), "parent": parent_sid,
                 "builtin_administrators": well_known_sid(26),
                 "owner_rights": well_known_sid(71)}
@@ -1514,56 +1541,126 @@ def scratch_dacl_read_only(root, parent_sid, deadline):
         flags = {label: sid == value for label, value in expected.items()}
         flags["unknown"] = not any(flags.values())
         return flags
+    control, revision = W.WORD(), DWORD()
+    require(get_security_control(descriptor, C.byref(control), C.byref(revision)),
+            "Cannot read diagnostic scratch DACL control")
+    info = (DWORD * 3)()
+    require(get_acl_info(dacl, info, C.sizeof(info), 2)
+            and 1 <= info[0] <= 12 and 8 <= info[1] <= 4096
+            and dacl.value + info[1] <= descriptor.value + size,
+            "Cannot inspect bounded diagnostic scratch DACL")
+    rows = []
+    for index in range(info[0]):
+        phase_check(deadline)
+        ace = P()
+        require(get_ace(dacl, index, C.byref(ace)) and ace.value
+                and dacl.value + 8 <= ace.value <= dacl.value + info[1] - 4,
+                "Invalid diagnostic scratch ACE boundary")
+        typ = C.c_ubyte.from_address(ace.value).value
+        flags = C.c_ubyte.from_address(ace.value + 1).value
+        ace_size = W.WORD.from_address(ace.value + 2).value
+        require(4 <= ace_size <= 4096 and ace.value + ace_size <= dacl.value + info[1],
+                "Invalid diagnostic scratch ACE size")
+        row = {"type": typ, "flags": flags, "inherited": bool(flags & 16)}
+        if typ in (0, 1):
+            require(ace_size >= 16, "Invalid diagnostic standard ACE size")
+            sid_ptr = ace.value + 8
+            sub_count = C.c_ubyte.from_address(sid_ptr + 1).value
+            length = 8 + 4 * sub_count
+            require(8 <= length <= 68 and length + 8 <= ace_size,
+                    "Invalid diagnostic standard ACE SID boundary")
+            principal = sid_bytes(P(sid_ptr))
+            require(len(principal) == length, "Invalid diagnostic standard ACE SID length")
+            row.update({"mask": DWORD.from_address(ace.value + 4).value,
+                        "principal": relationship(principal)})
+        else:
+            row.update({"mask": None, "principal": {"unknown": True}})
+        rows.append(row)
+    phase_check(deadline)
+    return {"owner": relationship(owner_sid), "protected": bool(control.value & 0x1000),
+            "ace_count": len(rows), "aces": rows}
+
+
+def exact_base_scratch_dacl(metadata):
+    categories = ("system", "parent", "builtin_administrators", "owner_rights", "unknown")
+    def only(role):
+        return {key: key == role for key in categories}
+    if not (metadata["protected"] and metadata["owner"] == only("parent")
+            and metadata["ace_count"] == len(metadata["aces"]) == 2):
+        return False
+    roles = set()
+    for ace in metadata["aces"]:
+        if not (ace["type"] == 0 and ace["flags"] == 3 and not ace["inherited"]
+                and ace["mask"] == 0x001F01FF):
+            return False
+        match = [role for role in ("system", "parent") if ace["principal"] == only(role)]
+        if len(match) != 1:
+            return False
+        roles.add(match[0])
+    return roles == {"system", "parent"}
+
+
+def scratch_dacl_read_only(root, parent_sid, deadline, explicit=False):
+    # Query only the newly created, exactly scoped empty scratch.
+    phase_check(deadline)
     owner, dacl, descriptor = P(), P(), P()
     status = get_named_security(str(root), 1, 0x1 | 0x4, C.byref(owner), None,
                                 C.byref(dacl), None, C.byref(descriptor))
     try:
         require(status == 0 and owner.value and dacl.value and descriptor.value,
                 "Cannot read diagnostic scratch DACL")
-        control, revision = W.WORD(), DWORD()
-        require(get_security_control(descriptor, C.byref(control), C.byref(revision)),
-                "Cannot read diagnostic scratch DACL control")
-        info = (DWORD * 3)()
-        require(get_acl_info(dacl, info, C.sizeof(info), 2)
-                and 1 <= info[0] <= 12 and 8 <= info[1] <= 4096,
-                "Cannot inspect bounded diagnostic scratch DACL")
-        rows = []
-        for index in range(info[0]):
-            phase_check(deadline)
-            ace = P()
-            require(get_ace(dacl, index, C.byref(ace)) and ace.value
-                    and dacl.value + 8 <= ace.value <= dacl.value + info[1] - 4,
-                    "Invalid diagnostic scratch ACE boundary")
-            typ = C.c_ubyte.from_address(ace.value).value
-            flags = C.c_ubyte.from_address(ace.value + 1).value
-            size = W.WORD.from_address(ace.value + 2).value
-            require(4 <= size <= 4096 and ace.value + size <= dacl.value + info[1],
-                    "Invalid diagnostic scratch ACE size")
-            row = {"type": typ, "flags": flags, "inherited": bool(flags & 16)}
-            if typ in (0, 1):
-                require(size >= 16, "Invalid diagnostic standard ACE size")
-                sid_ptr = ace.value + 8
-                sub_count = C.c_ubyte.from_address(sid_ptr + 1).value
-                length = 8 + 4 * sub_count
-                require(8 <= length <= 68 and length + 8 <= size,
-                        "Invalid diagnostic standard ACE SID boundary")
-                principal = sid_bytes(P(sid_ptr))
-                require(len(principal) == length, "Invalid diagnostic standard ACE SID length")
-                row.update({"mask": DWORD.from_address(ace.value + 4).value,
-                            "principal": relationship(principal)})
-            else:
-                # Other ACE formats have different SID layouts; no parse/deref.
-                row.update({"mask": None, "principal": {"unknown": True}})
-            rows.append(row)
-        phase_check(deadline)
+        metadata = bounded_scratch_dacl_metadata(owner, dacl, descriptor, parent_sid, deadline)
         print("TRIAL_SCRATCH_DACL_METADATA", json.dumps({
-              "path_category": "new_empty_mkdtemp_root", "owner": relationship(sid_bytes(owner)),
-              "protected": bool(control.value & 0x1000), "ace_count": len(rows),
-              "aces": rows, "acl_mutated": False, "account_creation": False},
-              sort_keys=True), flush=True)
+              **metadata, "path_category": ("new_empty_explicit_protected_root" if explicit
+                                           else "new_empty_mkdtemp_root"),
+              "acl_mutated": False, "account_creation": False}, sort_keys=True), flush=True)
+        return metadata
     finally:
         if descriptor.value:
-            local_free(descriptor)
+            require(not local_free(descriptor), "Cannot free queried scratch descriptor")
+
+
+def create_exact_protected_scratch(runner_temp, parent_sid, deadline):
+    # Never change an existing path or ambient ACL. CreateDirectoryW receives
+    # an exact protected two-principal descriptor for a unique new empty root.
+    phase_check(deadline)
+    require(parent_sid not in (well_known_sid(22), well_known_sid(26), well_known_sid(71))
+            and C.sizeof(ScratchSecurityAttributes) == 24,
+            "Unsupported explicit scratch parent or native layout")
+    root = runner_temp / ("aa_trial_" + secrets.token_hex(8))
+    require(root.parent == runner_temp and len(str(root)) < 100 and not os.path.lexists(root),
+            "Unsupported or colliding explicit scratch path")
+    parent_text = sid_text(parent_sid)
+    require(len(parent_text) <= 184 and re.fullmatch(r"S-1-\d+(?:-\d+)+", parent_text),
+            "Unsupported explicit scratch parent identity")
+    # O: sets exact TokenUser owner at creation; D:P disallows ambient ACEs.
+    sddl = "O:" + parent_text + "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + parent_text + ")"
+    descriptor, length = P(), DWORD()
+    descriptor_freed = False
+    try:
+        require(convert_sddl(sddl, 1, C.byref(descriptor), C.byref(length))
+                and descriptor.value and valid_descriptor(descriptor)
+                and 20 <= length.value <= 4096 and descriptor_length(descriptor) == length.value,
+                "Cannot construct exact explicit scratch descriptor")
+        owner, dacl = P(), P()
+        owner_defaulted, dacl_present, dacl_defaulted = BOOL(), BOOL(), BOOL()
+        require(descriptor_owner(descriptor, C.byref(owner), C.byref(owner_defaulted))
+                and descriptor_dacl(descriptor, C.byref(dacl_present), C.byref(dacl),
+                                    C.byref(dacl_defaulted))
+                and not owner_defaulted.value and dacl_present.value and not dacl_defaulted.value,
+                "Explicit scratch descriptor is incomplete or defaulted")
+        metadata = bounded_scratch_dacl_metadata(owner, dacl, descriptor, parent_sid, deadline)
+        require(exact_base_scratch_dacl(metadata), "Explicit scratch descriptor is not exact")
+        attributes = ScratchSecurityAttributes(C.sizeof(ScratchSecurityAttributes), descriptor, False)
+        phase_check(deadline)
+        require(create_directory(str(root), C.byref(attributes)),
+                "Cannot create unique explicit protected scratch")
+    finally:
+        if descriptor.value:
+            descriptor_freed = not bool(local_free(descriptor))
+    # The caller establishes exact root identity and cleanup before checking
+    # this free receipt, so a rare LocalFree failure cannot orphan a directory.
+    return root, descriptor_freed
 
 
 def scratch_dacl_ancestors(runner_temp):
@@ -1576,7 +1673,7 @@ def scratch_dacl_ancestors(runner_temp):
     return tuple(identities)
 
 
-def scratch_dacl_only_trial(runner_temp, deadline):
+def scratch_dacl_only_trial(runner_temp, deadline, explicit=False):
     require(os.environ.get("GITHUB_REF") == "refs/pull/452/merge"
             and os.environ.get("GITHUB_REPOSITORY", "").casefold() == "jhodges0845/asset-assistant"
             and os.environ.get("GITHUB_HEAD_REF") == "avian-prepared-grid-path-budget-dec31"
@@ -1588,16 +1685,25 @@ def scratch_dacl_only_trial(runner_temp, deadline):
     require(parent_sid != well_known_sid(22), "LocalSystem diagnostic parent unsupported")
     ancestor_ids = scratch_dacl_ancestors(runner_temp)
     phase_check(deadline)
-    root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
+    if explicit:
+        root, descriptor_freed = create_exact_protected_scratch(runner_temp, parent_sid, deadline)
+    else:
+        root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
+        descriptor_freed = True
     root_id = None
     try:
         root_id = box_identity(root)
+        require(descriptor_freed, "Cannot free explicit scratch descriptor")
         require(root.parent == runner_temp and len(str(root)) < 100
                 and scratch_dacl_ancestors(runner_temp) == ancestor_ids
                 and root.resolve(strict=True) == root and box_identity(root) == root_id,
                 "Unsupported diagnostic scratch")
         require(not any(root.iterdir()), "Diagnostic scratch is not empty")
-        scratch_dacl_read_only(root, parent_sid, deadline)
+        metadata = scratch_dacl_read_only(root, parent_sid, deadline, explicit=explicit)
+        if explicit:
+            require(exact_base_scratch_dacl(metadata), "Created scratch DACL or owner is not exact")
+            print("TRIAL_EXPLICIT_SCRATCH_VERIFIED exact_owner_parent=True "
+                  "exact_protected_system_parent_full=True ambient_principals=False", flush=True)
     finally:
         require(root_id is not None and root.parent == runner_temp
                 and scratch_dacl_ancestors(runner_temp) == ancestor_ids
@@ -1613,7 +1719,8 @@ def scratch_dacl_only_trial(runner_temp, deadline):
           "runtime_copy=False child_execution=False", flush=True)
 
 
-def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False):
+def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
+           protected_scratch_only=False):
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -1627,14 +1734,14 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False):
     postcheck_cutoff = min(parent_start + TRIAL_POSTCHECK_CUTOFF_SECONDS, job_start + 520)
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
-    require(sum((checkout_only, preaccount_only, scratch_acl_only)) <= 1,
+    require(sum((checkout_only, preaccount_only, scratch_acl_only, protected_scratch_only)) <= 1,
             "Unexpected diagnostic modes")
-    if scratch_acl_only:
+    if scratch_acl_only or protected_scratch_only:
         require(checkout.is_absolute() and runner_temp.is_absolute()
                 and runner_temp != checkout and runner_temp not in checkout.parents
                 and checkout not in runner_temp.parents,
                 "Diagnostic scratch overlaps checkout")
-        scratch_dacl_only_trial(runner_temp, preaccount_deadline)
+        scratch_dacl_only_trial(runner_temp, preaccount_deadline, explicit=protected_scratch_only)
         return
     for root_path in (runner_temp, checkout):
         require(root_path.is_absolute() and root_path == root_path.resolve(strict=True),
@@ -1776,6 +1883,8 @@ if __name__ == "__main__":
             parent(preaccount_only=True)
         elif sys.argv[1:] == ["--scratch-acl-only"]:
             parent(scratch_acl_only=True)
+        elif sys.argv[1:] == ["--protected-scratch-only"]:
+            parent(protected_scratch_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:
