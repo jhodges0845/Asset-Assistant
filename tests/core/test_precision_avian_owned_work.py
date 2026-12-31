@@ -1,10 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic real NTFS ownership/relative opens; no Blender, engine or user files."""
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import tempfile
 import unittest
+
+@contextmanager
+def owned_test_temp():
+    # Resolve only the freshly created synthetic fixture, not a product input.
+    parent=Path(tempfile.gettempdir()).resolve(strict=True)
+    prefix="avian-owned-"
+    with tempfile.TemporaryDirectory(prefix=prefix,dir=parent) as temp:
+        created=Path(temp)
+        path=created.resolve(strict=True)
+        if (path.parent!=parent or not path.name.startswith(prefix) or
+                not created.samefile(path) or not created.parent.samefile(parent) or
+                not path.is_dir() or any(path.iterdir())):
+            raise RuntimeError("Unexpected test workspace")
+        yield path
 
 @unittest.skipUnless(os.name=="nt","Avian owned work requires Windows NTFS")
 class AvianOwnedWorkTests(unittest.TestCase):
@@ -13,7 +27,7 @@ class AvianOwnedWorkTests(unittest.TestCase):
         from object_core.precision_owned_scratch_win32 import _PrivateAcl
         from object_core.precision_avian_owned_work import AvianOwnedWork
         from object_core.precision_win32_io import FileSafetyError
-        with tempfile.TemporaryDirectory() as temp,ExitStack() as stack,open_owned_scratch(Path(temp)) as lease:
+        with owned_test_temp() as temp,ExitStack() as stack,open_owned_scratch(temp) as lease:
             work=lease._child("work",True,acl=_PrivateAcl(stack,layout="atomic_directory"))
             owned=AvianOwnedWork(lease,work,("inputs","outputs"),("inputs/one","outputs/result","outputs/empty"))
             owned.mkdir("inputs");owned.mkdir("outputs")
@@ -56,7 +70,7 @@ class AvianOwnedWorkTests(unittest.TestCase):
         from object_core.precision_owned_scratch_win32 import _READ_CONTROL
         from object_core.precision_win32_io import (FileSafetyError, _READ_ATTRIBUTES, _LIST_DIRECTORY,
             _SHARE_READ, _OPEN_EXISTING, _OPEN_REPARSE, _BACKUP_SEMANTICS)
-        with tempfile.TemporaryDirectory() as temp,ExitStack() as stack,open_owned_scratch(Path(temp)) as lease:
+        with owned_test_temp() as temp,ExitStack() as stack,open_owned_scratch(temp) as lease:
             work=lease._child("work",True,acl=_PrivateAcl(stack,layout="atomic_directory"))
             owned=AvianOwnedWork(lease,work,("input",),("input/value",))
             owned.mkdir("input");owned.write("input/value",b"good")
