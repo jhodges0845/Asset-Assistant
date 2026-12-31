@@ -26,6 +26,7 @@ class CompanionBackend(str, Enum):
     DIRECT_NATIVE = "direct_native_skin"
     STORED_ACTION = "scalar64_raw_cubic"
     SOURCE_LAW = "deterministic_source_law"
+    AVIAN_SOURCE_GRID = "avian_source_grid"
 
 
 @dataclass(frozen=True)

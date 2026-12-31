@@ -279,6 +279,8 @@ def _draw_export(panel, context, ui, working_asset_ui):
         confidence.label(text="Run validation and resolve issues below.", icon="INFO")
     if settings.last_export:
         confidence.label(text="Saved: " + settings.last_export, icon="CHECKMARK")
+    from . import precision_avian_grid_ui
+    precision_avian_grid_ui.draw(layout,context)
     if working_asset_ui is not None:
         checkpoint = layout.box()
         checkpoint.label(text="EDITABLE WORKING STATE", icon="FILE_BLEND")

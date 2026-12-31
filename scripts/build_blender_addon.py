@@ -29,6 +29,16 @@ def _release_entries(root):
             destination /= "object_core"
         for source in sorted((root / package).rglob("*.py")):
             entries.append((source, destination / source.relative_to(root / package)))
+    # Fixed build-owned Avian source-grid compiler/observer scripts and data. Never
+    # include arbitrary downloaded/project code, runtime executables or proof archives.
+    for name in ("project.godot", "canine_import.gd", "prepare.gd", "semantic.gd"):
+        source = root / "blender_adapter" / "avian_grid_runtime" / name
+        entries.append((source, Path("humanoid_blender/avian_grid_runtime") / name))
+    for name in ("registry.json",
+                 "profiles/avian-v17-default-source-grid/grid-profile.json",
+                 "profiles/avian-v17-lean-torso-source-grid/grid-profile.json"):
+        source = root / "blender_adapter" / "avian_grid_data" / name
+        entries.append((source, Path("humanoid_blender/avian_grid_data") / name))
     entries.extend((
         (root / "docs" / "blender.md", Path("humanoid_blender/README.md")),
         (root / "docs" / "rigging.md", Path("humanoid_blender/rigging.md")),

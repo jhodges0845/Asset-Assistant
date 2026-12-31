@@ -61,7 +61,7 @@ def _features():
         animation_adoption_ui, animation_artist_ui, animation_json_ui, animation_names_ui,
         animation_tuning_ui, asset_file_import_ui, asset_inspection_ui, clothing_component_ui,
         component_adoption_ui, cura_scale_ui, generation_replace_ui, hair_component_ui,
-        imported_rig_access, model_json_preview_ui, modify_ui, run_ui, self_rigged_accessory,
+        imported_rig_access, model_json_preview_ui, modify_ui, precision_avian_grid_ui, run_ui, self_rigged_accessory,
         ui, working_asset_ui,
     )
 
@@ -77,6 +77,7 @@ def _features():
         (asset_inspection_ui,),
         (asset_file_import_ui,),
         (run_ui, settings),
+        (precision_avian_grid_ui,),
         (cura_scale_ui, settings),
         (modify_ui,),
         (model_json_preview_ui,),

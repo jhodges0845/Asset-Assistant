@@ -1,0 +1,5 @@
+config_version=5
+[application]
+config/name="Avian exact UI source-grid private qualification"
+[rendering]
+renderer/rendering_method="gl_compatibility"
