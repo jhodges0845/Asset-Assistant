@@ -988,7 +988,26 @@ def runtime_signature_diagnostic(path, stage, expected, observed):
           sort_keys=True), flush=True)
 
 
-def runtime_read_regular(path, expected_signature, deadline):
+def runtime_handle_mode_law(path, expected, observed):
+    # CPython 3.12.10 Windows: posixmodule.c update_st_mode_from_path adds
+    # execute bits for these four extensions; fileutils.c _Py_fstat_noraise
+    # uses the handle metadata without that path-suffix synthesis.
+    # Preserve exact six remaining fields and full raw path pre/post mode.
+    if expected[:6] != observed[:6] or any(
+            item[1] == 0 or item[4] != 1
+            or item[5] & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not stat.S_ISREG(item[6]) for item in (expected, observed)):
+        return None
+    if expected == observed:
+        return "exact"
+    if (path.suffix.casefold() in (".exe", ".bat", ".cmd", ".com")
+            and not (observed[6] & 0o111)
+            and expected[6] == (observed[6] | 0o111)):
+        return "suffix_execute_bits"
+    return None
+
+
+def runtime_read_regular(path, expected_signature, deadline, mode_law_counts=None):
     phase_check(deadline)
     ensure_regular(path)
     before = path.lstat()
@@ -1001,19 +1020,20 @@ def runtime_read_regular(path, expected_signature, deadline):
     require(path.resolve(strict=True) == path, "Runtime regular source path changed")
     with path.open("rb") as stream:
         open_signature = runtime_file_signature(os.fstat(stream.fileno()))
-        if open_signature != expected_signature:
+        open_law = runtime_handle_mode_law(path, expected_signature, open_signature)
+        if open_law is None:
             runtime_signature_diagnostic(path, "open", expected_signature, open_signature)
-        require(open_signature == expected_signature,
-                "Runtime regular source open identity changed")
+        require(open_law is not None, "Runtime regular source open identity changed")
         result = stream.read(before.st_size + 1)
         if len(result) == before.st_size:
             read_signature = runtime_file_signature(os.fstat(stream.fileno()))
-            if read_signature != expected_signature:
+            read_law = runtime_handle_mode_law(path, expected_signature, read_signature)
+            if read_law is None or read_signature != open_signature:
                 runtime_signature_diagnostic(path, "read", expected_signature, read_signature)
         else:
-            read_signature = None
-        require(len(result) == before.st_size
-                and read_signature == expected_signature,
+            read_signature = read_law = None
+        require(len(result) == before.st_size and read_law == open_law
+                and read_signature == open_signature,
                 "Runtime regular source read identity changed")
     post_signature = runtime_file_signature(path.lstat())
     if post_signature != expected_signature:
@@ -1021,6 +1041,8 @@ def runtime_read_regular(path, expected_signature, deadline):
     require(post_signature == expected_signature,
             "Runtime regular source identity changed after read")
     phase_check(deadline)
+    if mode_law_counts is not None:
+        mode_law_counts[open_law] += 1
     return result
 
 
@@ -1079,6 +1101,7 @@ def runtime_projection_inventory(root, deadline):
     expected_alias = alias_metadata(root)
     dirs = {".": root_id}
     files = {}
+    mode_law_counts = {"exact": 0, "suffix_execute_bits": 0}
     alias_seen = 0
     total = 0
     # Explicit one-level scandir with no-follow final metadata, never os.walk
@@ -1135,18 +1158,20 @@ def runtime_projection_inventory(root, deadline):
                 require(0 <= actual.st_size <= 64 * 1024 ** 2, "Runtime file size cap exceeded")
                 total += actual.st_size
                 require(total <= 512 * 1024 ** 2, "Runtime projection byte cap exceeded")
-                content = runtime_read_regular(path, signature, deadline)
+                content = runtime_read_regular(path, signature, deadline, mode_law_counts)
                 files[relative] = (signature, hashlib.sha256(content).hexdigest())
                 require(len(files) <= PYTHON_REGULAR_FILES,
                         "Unexpected runtime regular file inventory")
     require(alias_seen == 1 and alias_metadata(root) == expected_alias
             and runtime_root_identity(root) == root_id and len(dirs) - 1 == PYTHON_REGULAR_DIRS
             and len(files) == PYTHON_REGULAR_FILES and "python.exe" in files
+            and sum(mode_law_counts.values()) == len(files)
             and PYTHON_ALIAS_REL not in files,
             "Exact observed runtime projection inventory mismatch")
     phase_check(deadline)
     return {"root_identity": root_id, "alias_metadata": expected_alias,
-            "directories": dirs, "files": files, "total_bytes": total}
+            "directories": dirs, "files": files, "total_bytes": total,
+            "handle_mode_law_counts": mode_law_counts}
 
 
 def preflight_python_projection(deadline):
@@ -1165,6 +1190,7 @@ def preflight_python_projection(deadline):
           "metadata_only_alias": PYTHON_ALIAS_REL, "alias_attributes": PYTHON_ALIAS_ATTRS,
           "alias_tag": format(before["alias_metadata"][2], "#010x"),
           "regular_files_single_link": True, "alias_dereferenced": False,
+          "handle_mode_law_counts": before["handle_mode_law_counts"],
           "total_regular_bytes": before["total_bytes"]},
           sort_keys=True), flush=True)
     return before
