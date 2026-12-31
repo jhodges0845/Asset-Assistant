@@ -1499,6 +1499,350 @@ def child(source, output, coverage):
                                          encoding="utf-8")
 
 
+TEST_DIAGNOSTIC_IDS = frozenset((
+    'test_precision_action_source.StoredActionSourceTests.test_backend_resource_and_external_hash_refusal',
+    'test_precision_action_source.StoredActionSourceTests.test_channel_identity_is_bound_beyond_legacy_byte_digest',
+    'test_precision_action_source.StoredActionSourceTests.test_duplicate_json_keys_refused_even_if_hashes_match',
+    'test_precision_action_source.StoredActionSourceTests.test_exact_npy_format_and_member_inventory',
+    'test_precision_action_source.StoredActionSourceTests.test_exact_source_observation',
+    'test_precision_action_source.StoredActionSourceTests.test_legacy_digest_cannot_substitute_for_measured_arrays',
+    'test_precision_action_source.StoredActionSourceTests.test_nonfinite_and_unsafe_times_even_with_recomputed_legacy_digest',
+    'test_precision_action_source.StoredActionSourceTests.test_order_duplicate_channel_wrong_path_and_range',
+    'test_precision_atomic_snapshot.AtomicAclEquivalenceTests.test_only_matching_inherited_ace_control_bookkeeping',
+    'test_precision_atomic_snapshot.AtomicTests.test_actual_default_owner_capture_policy',
+    'test_precision_atomic_snapshot.AtomicTests.test_actual_failure_modes',
+    'test_precision_atomic_snapshot.AtomicTests.test_atomic_preparation_requires_fresh_owned_job',
+    'test_precision_atomic_snapshot.AtomicTests.test_cache',
+    'test_precision_atomic_snapshot.AtomicTests.test_directory_lock_failure_refuses_and_preserves_original',
+    'test_precision_atomic_snapshot.AtomicTests.test_exact_directory_rename_remove_denied',
+    'test_precision_atomic_snapshot.AtomicTests.test_exact_final_hardlink_refused',
+    'test_precision_atomic_snapshot.AtomicTests.test_final_reparse_refused',
+    'test_precision_atomic_snapshot.AtomicTests.test_preexisting_final_and_temp',
+    'test_precision_atomic_snapshot.AtomicTests.test_success',
+    'test_precision_atomic_snapshot.AtomicTests.test_unqueryable_job_capture_refusal',
+    'test_precision_atomic_snapshot.AtomicTests.test_unqueryable_job_cleanup_preserves_scratch',
+    'test_precision_atomic_snapshot.AtomicTests.test_wrong_acl_refused',
+    'test_precision_atomic_snapshot.AtomicTests.test_wrong_single_ace_reports_safe_fields',
+    'test_precision_atomic_snapshot.ReceiptTests.test_independent_receipt_and_invalid_output',
+    'test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output',
+    'test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_same_size_tamper_hardlink_and_intermediate_identity',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_anchor_and_unavailable_backend_refusal',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_bad_resource_inventory_or_bytes_refused',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_edited_asset_identity_refused',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_exact_routes_are_distinct',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_inactive_no_resource_or_runtime_access',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_real_installed_bytes_and_tampered_file',
+    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_unknown_or_wrong_backend_never_consumes_resources',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_backend_allowlist',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_canonical_and_duplicate_json',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_exact_identity_and_immutable_selection',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_invalid_hash_types_and_identifiers',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_numeric_tokens_and_budget',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_portable_resource_names',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_profile_resource_count_and_collision',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_schema_and_fields',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_trust_must_be_external',
+    'test_precision_fixture_registry.FixtureRegistryTests.test_unknown_or_mismatched_identity',
+    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_deleted_added_duplicate_or_invalid_edge',
+    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_index_link_refusals',
+    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_orientation_and_flags_remain_content',
+    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_permutation_with_exact_index_mapping',
+    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_ui_selection_attribute_not_semantic_content',
+    'test_precision_output_finalization.OutputFinalizationTests.test_altered',
+    'test_precision_output_finalization.OutputFinalizationTests.test_bad_exit_evidence',
+    'test_precision_output_finalization.OutputFinalizationTests.test_bad_result',
+    'test_precision_output_finalization.OutputFinalizationTests.test_extra',
+    'test_precision_output_finalization.OutputFinalizationTests.test_overrun',
+    'test_precision_output_finalization.OutputFinalizationTests.test_partial',
+    'test_precision_output_finalization.OutputFinalizationTests.test_replacement',
+    'test_precision_output_finalization.OutputFinalizationTests.test_success',
+    'test_precision_output_finalization.OutputFinalizationTests.test_timeout',
+    'test_precision_owned_job_guard.GuardTests.test_final_ownership_and_termination_gates',
+    'test_precision_owned_job_guard.GuardTests.test_wrong_process_and_totals_rejected',
+    'test_precision_owned_scratch.ScratchBindingPolicyTests.test_non_windows_refuses_without_creation',
+    'test_precision_owned_scratch.ScratchBindingPolicyTests.test_verified_bytes_rehashed',
+    'test_precision_owned_scratch.WindowsScratchTests.test_atomic_created_object_verification_failure_cleans_owned',
+    'test_precision_owned_scratch.WindowsScratchTests.test_close_is_idempotent',
+    'test_precision_owned_scratch.WindowsScratchTests.test_exact_binding_layout_live_handles_and_cleanup',
+    'test_precision_owned_scratch.WindowsScratchTests.test_exclusive_create_collision_preserves_existing',
+    'test_precision_owned_scratch.WindowsScratchTests.test_invalid_binding_fails_before_staging_and_is_one_shot',
+    'test_precision_owned_scratch.WindowsScratchTests.test_live_identity_or_security_query_fault_poisoned',
+    'test_precision_owned_scratch.WindowsScratchTests.test_real_owner_dacl_mismatch_refused',
+    'test_precision_owned_scratch.WindowsScratchTests.test_staged_readback_and_live_digest_fault',
+    'test_precision_owned_scratch.WindowsScratchTests.test_synthetic_acl_verifier_mismatch_poisoned',
+    'test_precision_owned_scratch.WindowsScratchTests.test_unbound_lease_and_failed_write_cleanup',
+    'test_precision_owned_scratch.WindowsScratchTests.test_unknown_insert_preserved_and_lease_poisoned',
+    'test_precision_package_io.PackagePolicyTests.test_reject_bad_inventory_before_any_file_access',
+    'test_precision_package_io.PackagePolicyTests.test_reject_bad_package_before_any_file_access',
+    'test_precision_package_io.PackagePolicyTests.test_unsupported_platform_refuses',
+    'test_precision_package_io.PackagePolicyTests.test_unsupported_volume_refuses',
+    'test_precision_package_io.WindowsPackageIOTests.test_actual_ntfs_junctions_refused',
+    'test_precision_package_io.WindowsPackageIOTests.test_actual_publication_race_no_overwrite',
+    'test_precision_package_io.WindowsPackageIOTests.test_alternate_data_streams_refused',
+    'test_precision_package_io.WindowsPackageIOTests.test_bad_directory_syntax',
+    'test_precision_package_io.WindowsPackageIOTests.test_exact_resource_snapshot',
+    'test_precision_package_io.WindowsPackageIOTests.test_hard_link_resource_refused',
+    'test_precision_package_io.WindowsPackageIOTests.test_injected_postrename_failure_cleans_our_file',
+    'test_precision_package_io.WindowsPackageIOTests.test_injected_write_failure_cleans_only_owned_handle',
+    'test_precision_package_io.WindowsPackageIOTests.test_inventory_race_detected_and_outside_content_preserved',
+    'test_precision_package_io.WindowsPackageIOTests.test_locked_ancestors_and_resource_deny_rename_write',
+    'test_precision_package_io.WindowsPackageIOTests.test_multiple_io_chunks_exact',
+    'test_precision_package_io.WindowsPackageIOTests.test_native_handle_errors_fail_closed',
+    'test_precision_package_io.WindowsPackageIOTests.test_native_postrename_path_check_fails_closed',
+    'test_precision_package_io.WindowsPackageIOTests.test_native_short_io_fails_closed',
+    'test_precision_package_io.WindowsPackageIOTests.test_publication_parent_and_temporary_file_cannot_be_swapped',
+    'test_precision_package_io.WindowsPackageIOTests.test_readback_mismatch_refused',
+    'test_precision_package_io.WindowsPackageIOTests.test_reparse_resource_and_parent_rejected',
+    'test_precision_package_io.WindowsPackageIOTests.test_size_digest_missing_and_extra_inventory',
+    'test_precision_package_io.WindowsPackageIOTests.test_success_and_existing_destinations_refused',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_attached_cancellation_stops_suspended_owned_root',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_bad_snapshot_rejected',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_nonzero_refused',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_pipe_overflow_refused',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_scalar_success_exact_snapshot_and_result',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_timeout_refused',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_v1_and_bad_harness_refused_before_spawn',
+    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_wrong_raw_refused',
+    'test_precision_scalar_package.ScalarPackageTests.test_actual_atomic_publication_and_independent_reopen',
+    'test_precision_scalar_package.ScalarPackageTests.test_compression_index_and_payload_tamper',
+    'test_precision_scalar_package.ScalarPackageTests.test_deterministic_roundtrip_and_immutable_resources',
+    'test_precision_scalar_package.ScalarPackageTests.test_footer_corrupted_extra_and_noncanonical_metadata',
+    'test_precision_scalar_package.ScalarPackageTests.test_resource_missing_extra_duplicate_wrong_size_or_hash',
+    'test_precision_scalar_package.ScalarPackageTests.test_unknown_backend_and_identity_refusal',
+    'test_precision_scalar_package.ScalarPackageTests.test_unknown_directory_traversal_duplicates_and_symlink_metadata',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_altered_snapshot_request_and_result_refused',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_combined_input_budget_and_snapshot_name_collision',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_exact_dynamic_snapshot_and_static_resources',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_only_scalar_and_exact_fixed_raw_output',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_snapshot_exact_immutable_bytes_and_bounded',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_v1_unchanged_and_cannot_pass_scalar_validation',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_v2_clean_sorted_environment_no_ambient_paths',
+    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_wrong_observed_raw_and_job_status_fail',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_forward_same_identity_changed_bytes_refused_and_preserved',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_forward_same_name_equal_bytes_replacement_refused_and_preserved',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_normal_read_after_seal_write_delete_denied_and_cleanup',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_open_reader_at_cleanup_refuses_instead_of_path_delete',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_reverse_same_name_equal_bytes_replacement_not_deleted',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_strict_open_fault_keeps_original_bridge_for_cleanup',
+    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_synthetic_owned_job_reads_normally_then_empty_before_release',
+    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_exact_reproducible_data_only',
+    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_external_identity_and_backend',
+    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_reject_inventory_manifest_and_runtime_bytes',
+    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_reject_malformed_archive_metadata_and_hidden_data',
+    'test_precision_synthetic_supervisor.SyntheticPolicyTests.test_invalid_policy_and_limits',
+    'test_precision_synthetic_supervisor.SyntheticPolicyTests.test_unsupported_os_refuses_without_launch',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_assignment_failure_terminates_only_owned_suspended_root',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_capture_fault_terminates_owned_job',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_child_spawn_and_breakaway_denied',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_cpu_and_memory_limits',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_final_accounting_overrun_rejects_even_zero_exit',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_invalid_runtime_code_mode_and_scratch_before_spawn',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_limits_output_streams_and_aggregate',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_membership_image_and_wait_faults',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_pipe_failure_statuses',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_status_and_job_readback_fail_closed',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_nonzero_exit_not_success',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_prelaunch_and_preresume_cancellation',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_success_exact_streams_and_no_ambient_environment',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_timeout_and_cancel_do_not_kill_unrelated_process',
+    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_unlisted_inheritable_handle_is_not_inherited',
+    'test_precision_system_root.RootCheck.test_actual_native_case_only',
+    'test_precision_system_root.RootCheck.test_changed_path',
+    'test_precision_system_root.RootCheck.test_changed_windir',
+    'test_precision_system_root.RootCheck.test_dot_and_alias_rejected',
+    'test_precision_system_root.RootCheck.test_native_different',
+    'test_precision_system_root.RootCheck.test_other_directory',
+    'test_precision_system_root.RootCheck.test_real_noncanonical_case',
+    'test_precision_system_root.RootCheck.test_samefile_failure',
+    'test_precision_system_root.RootCheck.test_unsafe_lock_refusal',
+    'test_precision_worker_bootstrap.WorkerPure.test_curve_exact_and_refusal',
+    'test_precision_worker_bootstrap.WorkerPure.test_exact_request_result',
+    'test_precision_worker_bootstrap.WorkerPure.test_inert_default_and_anchor',
+    'test_precision_worker_bootstrap.WorkerPure.test_refuse_bad_policy_paths',
+    'test_precision_worker_bootstrap.WorkerPure.test_refuse_noncanonical_or_duplicate_policy',
+    'test_precision_worker_bootstrap.WorkerPure.test_refuse_output_or_snapshot_budget',
+    'test_precision_worker_bootstrap.WorkerPure.test_refuse_request_mutations',
+    'test_precision_worker_bootstrap.WorkerPure.test_refuse_tampered_inputs',
+    'test_precision_worker_contract.WorkerContractTests.test_bounded_resource_inventory',
+    'test_precision_worker_contract.WorkerContractTests.test_exact_result_with_independent_output_bytes',
+    'test_precision_worker_contract.WorkerContractTests.test_exit_evidence_fail_closed',
+    'test_precision_worker_contract.WorkerContractTests.test_fixed_argv_environment_and_protocol',
+    'test_precision_worker_contract.WorkerContractTests.test_no_policy_or_fixture_mismatch',
+    'test_precision_worker_contract.WorkerContractTests.test_output_hash_inventory_and_type_fail_closed',
+    'test_precision_worker_contract.WorkerContractTests.test_path_injection_and_scope',
+    'test_precision_worker_contract.WorkerContractTests.test_policy_and_limits_validation',
+    'test_precision_worker_contract.WorkerContractTests.test_request_rejects_candidate_documents',
+    'test_precision_worker_contract.WorkerContractTests.test_result_cannot_override_protocol',
+    'test_precision_worker_contract.WorkerContractTests.test_runtime_mismatch_and_trust',
+))
+
+TEST_DIAGNOSTIC_PATHS = (
+    'object_core/precision_action_source.py',
+    'object_core/precision_atomic_snapshot_synthetic_supervisor.py',
+    'object_core/precision_avian_edges.py',
+    'object_core/precision_avian_grid_contract.py',
+    'object_core/precision_avian_owned_work.py',
+    'object_core/precision_avian_scene_trust.py',
+    'object_core/precision_companion_dispatch.py',
+    'object_core/precision_fixture_registry.py',
+    'object_core/precision_neutral_edges.py',
+    'object_core/precision_owned_job_guard.py',
+    'object_core/precision_owned_job_win32.py',
+    'object_core/precision_owned_scratch.py',
+    'object_core/precision_owned_scratch_win32.py',
+    'object_core/precision_package_io.py',
+    'object_core/precision_scalar_package.py',
+    'object_core/precision_scalar_synthetic_supervisor.py',
+    'object_core/precision_snapshot_receipt.py',
+    'object_core/precision_source_law_data_package.py',
+    'object_core/precision_synthetic_supervisor.py',
+    'object_core/precision_system_root.py',
+    'object_core/precision_win32_io.py',
+    'object_core/precision_worker_contract.py',
+    'scripts/ci_windows_standard_trial.py',
+    'tests/core/test_precision_action_source.py',
+    'tests/core/test_precision_atomic_snapshot.py',
+    'tests/core/test_precision_avian_owned_work.py',
+    'tests/core/test_precision_companion_dispatch.py',
+    'tests/core/test_precision_fixture_registry.py',
+    'tests/core/test_precision_neutral_edge_rows_v2.py',
+    'tests/core/test_precision_output_finalization.py',
+    'tests/core/test_precision_owned_job_guard.py',
+    'tests/core/test_precision_owned_scratch.py',
+    'tests/core/test_precision_package_io.py',
+    'tests/core/test_precision_scalar_owned_integration.py',
+    'tests/core/test_precision_scalar_package.py',
+    'tests/core/test_precision_scalar_worker_contract.py',
+    'tests/core/test_precision_scratch_read_handoff.py',
+    'tests/core/test_precision_source_law_data_package.py',
+    'tests/core/test_precision_synthetic_supervisor.py',
+    'tests/core/test_precision_system_root.py',
+    'tests/core/test_precision_worker_bootstrap.py',
+    'tests/core/test_precision_worker_contract.py',
+)
+
+
+def sanitized_suite_outcomes(test_text, skip_exact, overall_ok):
+    # Only fixed known IDs/paths/outcome labels, bounded counts and categories.
+    # Never emit log lines, exception messages, unknown IDs or absolute paths.
+    outcomes = {}
+    owner_rows = []
+    lines = test_text.splitlines()
+    row_pattern = re.compile(r"^(test_[A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\) \.\.\. (.*)$")
+    owner_pattern = re.compile(r"AVIAN_OWNER_DIAGNOSTIC "
+        r"token_owner_eq_user=(True|False) token_elevated=(True|False) "
+        r"actual_eq_user=(True|False) actual_eq_default_owner=(True|False) "
+        r"root_expected_eq_user=(True|False) actual_eq_root_expected=(True|False)")
+    owner_keys = ("token_owner_eq_user", "token_elevated", "actual_eq_user",
+                  "actual_eq_default_owner", "root_expected_eq_user", "actual_eq_root_expected")
+    lifecycle = "test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output"
+    tamper = "test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_same_size_tamper_hardlink_and_intermediate_identity"
+    skip = "test_precision_worker_bootstrap.WorkerPure.test_curve_exact_and_refusal"
+    fixed_status = {"ok", "FAIL", "ERROR"}
+    unknown_rows = 0
+    for i, line in enumerate(lines):
+        match = row_pattern.fullmatch(line)
+        if match:
+            test, ident, tail = match.groups()
+            if ident not in TEST_DIAGNOSTIC_IDS or ident.rsplit(".", 1)[-1] != test:
+                unknown_rows += 1
+                continue
+            if tail in fixed_status:
+                result = tail
+            elif tail.startswith("skipped "):
+                result = "skipped"
+            elif ident == lifecycle and owner_pattern.fullmatch(tail):
+                observation = owner_pattern.fullmatch(tail)
+                if len(owner_rows) < 4:
+                    owner_rows.append(dict(zip(owner_keys, (v == "True" for v in observation.groups()))))
+                result = lines[i+1] if i+1 < len(lines) and lines[i+1] in fixed_status else "interleaved_unknown"
+            else:
+                result = "interleaved_unknown"
+            entries = outcomes.setdefault(ident, [])
+            if len(entries) < 4:
+                entries.append(result)
+        else:
+            observation = owner_pattern.fullmatch(line)
+            if observation and len(owner_rows) < 4:
+                owner_rows.append(dict(zip(owner_keys, (v == "True" for v in observation.groups()))))
+    def target(ident):
+        values = outcomes.get(ident, [])
+        return {"count_capped": len(values), "outcome": values[0] if len(values) == 1 else "missing_or_ambiguous"}
+    summary = {}
+    failed_summary_seen = False
+    summary_parse_ok = True
+    valid_summary = {"failures", "errors", "skipped", "expected failures", "unexpected successes"}
+    for line in lines:
+        match = re.fullmatch(r"FAILED \(([^\n)]{1,120})\)", line)
+        if match:
+            if failed_summary_seen:
+                summary_parse_ok = False
+                continue
+            failed_summary_seen = True
+            for part in match.group(1).split(", "):
+                pair = re.fullmatch(r"([a-z ]{1,24})=(\d{1,3})", part)
+                if (not pair or pair.group(1) not in valid_summary or pair.group(1) in summary
+                        or int(pair.group(2)) > EXPECTED_TESTS):
+                    summary_parse_ok = False
+                    break
+                summary[pair.group(1)] = int(pair.group(2))
+    failure_pattern = re.compile(r"^(FAIL|ERROR): (test_[A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\)(?: \([^\n]{0,512}\))?$")
+    location_pattern = re.compile(r'^  File "([^"\n]{1,512})", line (\d{1,6}), in [^\n]{1,128}$')
+    exception_kinds = {"AssertionError", "FileSafetyError", "object_core.precision_win32_io.FileSafetyError",
+        "PermissionError", "OSError", "RuntimeError", "ValueError", "TypeError", "FileNotFoundError",
+        "ImportError", "ModuleNotFoundError", "TimeoutError", "subprocess.CalledProcessError",
+        "UnicodeDecodeError", "AttributeError", "KeyError", "IndexError", "ctypes.ArgumentError",
+        "NotImplementedError", "SystemError", "MemoryError"}
+    headers = []
+    unknown_failure_count = 0
+    for i, line in enumerate(lines):
+        if not line.startswith(("FAIL: ", "ERROR: ")):
+            continue
+        match = failure_pattern.fullmatch(line)
+        if not match:
+            unknown_failure_count += 1
+            continue
+        result, test, ident = match.groups()
+        if ident not in TEST_DIAGNOSTIC_IDS or ident.rsplit(".", 1)[-1] != test:
+            unknown_failure_count += 1
+            continue
+        headers.append((i, result, ident))
+    failures = []
+    for i, result, ident in headers[:32]:
+        locations = []
+        categories = []
+        winerrors = []
+        for line in lines[i+1:min(len(lines), i+1001)]:
+            if line.startswith(("=====", "FAIL: ", "ERROR: ", "Ran ")):
+                break
+            match = location_pattern.fullmatch(line)
+            if match:
+                location = match.group(1).replace("\\", "/")
+                allowed = [p for p in TEST_DIAGNOSTIC_PATHS if location == p or location.endswith("/"+p)]
+                number = int(match.group(2))
+                if len(allowed) == 1 and 1 <= number <= 100000 and len(locations) < 16:
+                    locations.append({"path": allowed[0], "line": number})
+            category = line.partition(":")[0]
+            if category in exception_kinds:
+                if category not in categories and len(categories) < 8:
+                    categories.append(category)
+                for code in re.findall(r"\[WinError (\d{1,5})\]", line):
+                    value = int(code)
+                    if 1 <= value <= 65535 and value not in winerrors and len(winerrors) < 8:
+                        winerrors.append(value)
+        failures.append({"test_id": ident, "outcome": result, "locations": locations,
+                         "exception_categories": categories, "winerrors": winerrors})
+    return {"historical_skip_row_exact": bool(skip_exact), "overall_ok_skipped_1": bool(overall_ok),
+            "failed_summary_seen": failed_summary_seen, "failed_summary_parse_ok": summary_parse_ok,
+            "failed_summary": summary if summary_parse_ok else {},
+            "fixed_test_outcomes": {ident: target(ident) for ident in (lifecycle, tamper, skip)},
+            "avian_owner_equality_rows_capped": owner_rows,
+            "recognized_test_ids": len(outcomes), "unknown_verbose_rows": min(unknown_rows, 10000),
+            "failure_blocks": failures, "known_failure_block_count": min(len(headers), 10000),
+            "unknown_failure_block_count": min(unknown_failure_count, 10000),
+            "failure_blocks_truncated": len(headers) > 32}
+
+
 def sanitized_evidence(root, root_id, output, output_id, require_complete):
     # Only exact known result rows, validated counts, module names and hashes.
     # Raw logs may contain transient runner paths; never emit or upload them.
@@ -1539,6 +1883,9 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
                                    "AvianOwnedWorkTests." + test + ") ... ok") == 1 for test in names}
     print("TRIAL_TEST_EVIDENCE", json.dumps({"counts": counts, "expected_skip_ok": ok and skip_exact,
                                              "positives": positives, "sha256": hashlib.sha256(data).hexdigest()}))
+    diagnostic = sanitized_suite_outcomes(test_text, skip_exact, ok)
+    print("TRIAL_SUITE_FAILURE_DIAGNOSTIC", json.dumps({"log_sha256": hashlib.sha256(data).hexdigest(),
+          **diagnostic}, sort_keys=True), flush=True)
     if require_complete:
         require(counts == [str(EXPECTED_TESTS)] and ok and skip_exact and all(positives.values()),
                 "Exact expected precision suite success not established")
