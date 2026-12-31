@@ -44,6 +44,11 @@ MODULES = (
 )
 EXPECTED_TESTS = 174
 TRIAL_WALL_SECONDS = 180
+TRIAL_PREACCOUNT_SECONDS = 120
+TRIAL_POSTCOPY_SECONDS = 45
+TRIAL_PIP_CUTOFF_SECONDS = 210
+TRIAL_LAUNCH_CUTOFF_SECONDS = 300
+TRIAL_POSTCHECK_CUTOFF_SECONDS = 540
 TRIAL_JOB_MEMORY_BYTES = 2 * 1024 ** 3
 
 
@@ -201,17 +206,25 @@ def assert_access(path, parent_sid, child_sid, writable=False, protected=False):
             local_free(descriptor)
 
 
-def verify_readonly_tree(root, parent_sid, child_sid):
+def phase_check(deadline, message="Isolated trial phase exceeded reserved wall time"):
+    require(time.monotonic() < deadline, message)
+
+
+def verify_readonly_tree(root, parent_sid, child_sid, deadline):
     for parent, dirs, files in os.walk(root, followlinks=False):
+        phase_check(deadline)
         parent = Path(parent)
         ensure_regular(parent, True)
         assert_access(parent, parent_sid, child_sid)
         for name in dirs:
+            phase_check(deadline)
             ensure_regular(parent / name, True)
         for name in files:
+            phase_check(deadline)
             leaf = parent / name
             ensure_regular(leaf)
             assert_access(leaf, parent_sid, child_sid)
+    phase_check(deadline)
 
 
 def account_sid(domain, name, absent_ok=False):
@@ -408,31 +421,47 @@ def digest(path):
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-def inventory(root):
+def inventory(root, deadline, byte_limit=512 * 1024 ** 2):
     ensure_regular(root, True)
     result = {"files": {}, "directories": ["."]}
+    total, entries = 0, 0
     for parent, dirs, files in os.walk(root, followlinks=False):
+        phase_check(deadline)
         parent = Path(parent)
         for name in dirs:
+            phase_check(deadline)
             leaf = parent / name
             ensure_regular(leaf, True)
             result["directories"].append(leaf.relative_to(root).as_posix())
+            entries += 1
+            require(entries <= 20000, "Input inventory entry cap exceeded")
         for name in files:
+            phase_check(deadline)
             leaf = parent / name
+            ensure_regular(leaf)
+            size = leaf.lstat().st_size
+            total += size
+            entries += 1
+            require(0 <= size <= 64 * 1024 ** 2 and total <= byte_limit and entries <= 20000,
+                    "Input inventory byte or entry cap exceeded")
             result["files"][leaf.relative_to(root).as_posix()] = digest(leaf)
     result["directories"].sort()
+    phase_check(deadline)
     return result
 
 
-def directory_identities(root):
+def directory_identities(root, deadline):
     # In addition to the directory inventory, preserve each original physical
     # directory identity; empty-directory replacement is not invisible.
     result = {".": box_identity(root)}
     for parent, dirs, _ in os.walk(root, followlinks=False):
+        phase_check(deadline)
         parent = Path(parent)
         for name in dirs:
+            phase_check(deadline)
             leaf = parent / name
             result[leaf.relative_to(root).as_posix()] = box_identity(leaf)
+    phase_check(deadline)
     return result
 
 
@@ -455,53 +484,459 @@ def host_guard():
     no_thread_token()
 
 
-def acl(root, parent_sid, child_sid, result_dir):
+def acl(root, parent_sid, child_sid, result_dir, deadline):
     # Change only newly-created and uniquely-owned trial paths, never existing system paths.
+    phase_check(deadline)
     system = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
     ensure_regular(system)
     parent, child = sid_text(parent_sid), sid_text(child_sid)
-    checked_command([str(system), str(root), "/inheritance:r", "/grant:r",
-                     "*S-1-5-18:(OI)(CI)F", "*" + parent + ":(OI)(CI)F",
-                     "*" + child + ":(OI)(CI)RX"])
+
+    def bounded_acl(args):
+        phase_check(deadline)
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "No remaining isolated ACL wall budget")
+        try:
+            checked_command([str(system)] + args, timeout=min(20, remaining))
+        except subprocess.TimeoutExpired:
+            raise TrialError("Isolated ACL operation exceeded remaining wall budget") from None
+        phase_check(deadline)
+
+    bounded_acl([str(root), "/inheritance:r", "/grant:r",
+                 "*S-1-5-18:(OI)(CI)F", "*" + parent + ":(OI)(CI)F",
+                 "*" + child + ":(OI)(CI)RX"])
+    phase_check(deadline)
     result_dir.mkdir()
-    checked_command([str(system), str(result_dir), "/grant:r", "*" + child + ":(OI)(CI)M"])
+    bounded_acl([str(result_dir), "/grant:r", "*" + child + ":(OI)(CI)M"])
+    phase_check(deadline)
 
 
-def copy_tracked_source(checkout, source):
-    # Only regular files tracked at the actual reviewed checkout HEAD; no .git or credentials.
-    head = checked_command(["git", "-C", str(checkout), "rev-parse", "HEAD"]).decode().strip()
-    require(head == os.environ["GITHUB_SHA"], "Checkout identity differs from reviewed event SHA")
-    require(not checked_command(["git", "-C", str(checkout), "status", "--porcelain",
-                                 "--untracked-files=no"]), "Tracked checkout changes present")
-    raw = checked_command(["git", "-C", str(checkout), "ls-files", "-z", "--stage"])
-    source.mkdir()
-    for entry in raw.split(b"\0"):
-        if not entry:
+def co_deadline():
+    phase_check(CHECKOUT_DEADLINE, "Checkout proof exceeded reserved aggregate wall time")
+
+
+def co_call(*args, allowed=(0,), input_bytes=None):
+    co_deadline()
+    remaining = CHECKOUT_DEADLINE - time.monotonic()
+    require(remaining > 0, "Checkout Git call has no remaining wall budget")
+    try:
+        result = subprocess.run([str(CHECKOUT_GIT_EXE), "--no-pager", *args],
+                                cwd=CHECKOUT_ROOT, env=CHECKOUT_GIT_ENV,
+                                input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=min(30, remaining), check=False)
+    except subprocess.TimeoutExpired:
+        raise TrialError("Checkout Git inspection exceeded its remaining wall budget") from None
+    co_deadline()
+    require(result.returncode in allowed and len(result.stdout) <= 16 * 1024 ** 2,
+         "Read-only bounded Git inspection failed")
+    return result.returncode, result.stdout
+
+
+def co_safe_git_environment():
+    # Same trusted installed Git and standard user configuration, but no inherited
+    # GIT_CONFIG/INDEX/WORKTREE/TRACE etc. override or credential environment.
+    require(not any(key.upper().startswith("GIT_") and key.upper() not in
+                 ("GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT") for key in os.environ),
+         "Unexpected Git environment override")
+    exe_name = shutil.which("git")
+    require(exe_name is not None, "Installed Git executable unavailable")
+    exe = Path(exe_name)
+    require(exe.is_absolute() and exe.resolve(strict=True) == exe and CHECKOUT_ROOT not in exe.parents,
+         "Installed Git executable identity unsupported")
+    for parent in exe.parents:
+        co_safe_stat(parent, True)
+    co_safe_stat(exe)
+    keys = ("SystemRoot", "WINDIR", "SYSTEMDRIVE", "ComSpec", "USERPROFILE",
+            "HOME", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA",
+            "PATHEXT")
+    env = {key: os.environ[key] for key in keys if key in os.environ}
+    env["PATH"] = str(exe.parent) + ";" + str(Path(os.environ["SystemRoot"]) / "System32")
+    env["GIT_OPTIONAL_LOCKS"] = "0"  # status may not refresh/write index
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return exe, env
+
+
+def co_text(value):
+    return value.decode("utf-8", errors="strict")
+
+
+def co_git_hash(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+
+def co_known_path(name):
+    rel = Path(name)
+    require(rel.parts and not rel.is_absolute() and not rel.drive
+         and all(p.casefold() not in ("..", ".git") and p.rstrip(" .") == p
+                 and ":" not in p for p in rel.parts), "Invalid tracked repository path")
+    return CHECKOUT_ROOT / rel
+
+
+def co_safe_stat(path, directory=False):
+    st = path.lstat()
+    require(not st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+         "Unexpected tracked reparse point")
+    require(stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode),
+         "Unexpected tracked file type")
+    return st
+
+
+def co_signature(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_nlink
+
+
+def co_verify_all_worktree_paths(index):
+    result = {}
+    for name in index:
+        co_deadline()
+        path = co_known_path(name)
+        # Walk each ancestor without following reparse points; if an intersecting
+        # tracked directory is absent, classify its leaf as safely absent.
+        current = CHECKOUT_ROOT
+        absents = False
+        for part in path.relative_to(CHECKOUT_ROOT).parts[:-1]:
+            current = current / part
+            try:
+                co_safe_stat(current, True)
+            except FileNotFoundError:
+                absents = True
+                break
+            require(current.resolve(strict=True) == current, "Noncanonical tracked ancestor")
+        if absents:
+            result[name] = None
             continue
-        meta, raw_name = entry.split(b"\t", 1)
-        mode, oid, stage = meta.decode().split()
-        name = raw_name.decode("utf-8")
+        try:
+            st = co_safe_stat(path)
+        except FileNotFoundError:
+            result[name] = None
+            continue
+        require(path.resolve(strict=True) == path and st.st_nlink == 1
+             and st.st_size <= 16 * 1024 ** 2, "Tracked file safety/size bound failed")
+        result[name] = co_signature(st)
+    return result
+
+
+def co_read_worktree(path, expected):
+    co_deadline()
+    for parent in reversed(path.parents):
+        co_safe_stat(parent, True)
+    first = co_safe_stat(path)
+    require(path.resolve(strict=True) == path and CHECKOUT_ROOT in path.parents
+         and first.st_nlink == 1 and first.st_size <= 16 * 1024 ** 2,
+         "Tracked worktree read exceeded bounded identity")
+    require(co_signature(first) == expected, "Tracked worktree changed since prevalidation")
+    with path.open("rb") as source:
+        require(co_signature(os.fstat(source.fileno())) == co_signature(first), "Tracked worktree open identity changed")
+        data = source.read(16 * 1024 ** 2 + 1)
+        require(len(data) == first.st_size and len(data) <= 16 * 1024 ** 2
+             and co_signature(os.fstat(source.fileno())) == co_signature(first), "Tracked worktree read changed")
+    require(co_signature(path.lstat()) == co_signature(first), "Tracked worktree identity changed")
+    co_deadline()
+    return data
+
+
+def co_index_and_head():
+    index = {}
+    for raw in co_call("ls-files", "-z", "--stage")[1].split(b"\0"):
+        if not raw:
+            continue
+        meta, name = raw.split(b"\t", 1)
+        mode, oid, stage = co_text(meta).split()
+        name = co_text(name)
+        co_known_path(name)
+        require(mode in ("100644", "100755") and stage == "0" and name not in index,
+             "Unsupported tracked index entry")
+        index[name] = (mode, oid)
+    head = {}
+    sizes = {}
+    for raw in co_call("ls-tree", "-r", "--full-tree", "-l", "-z", "HEAD")[1].split(b"\0"):
+        if not raw:
+            continue
+        meta, name = raw.split(b"\t", 1)
+        mode, kind, oid, size_text = co_text(meta).split()
+        name = co_text(name)
+        co_known_path(name)
+        require(kind == "blob" and mode in ("100644", "100755") and name not in head,
+             "Unsupported tracked HEAD entry")
+        head[name] = (mode, oid)
+        size = int(size_text)
+        require(0 <= size <= 16 * 1024 ** 2, "Tracked object size unsupported")
+        sizes[name] = size
+    require(index == head and len(index) == 632 and
+            sum(sizes.values()) + 100 * len(index) <= 16 * 1024 ** 2,
+            "Tracked index/HEAD or exact inventory bound mismatch")
+    return index, sizes
+
+
+def co_eol_rows(index):
+    result = {}
+    for raw in co_call("ls-files", "--eol", "-z")[1].split(b"\0"):
+        if not raw:
+            continue
+        meta, name = raw.split(b"\t", 1)
+        name = co_text(name)
+        require(name in index and name not in result, "Unexpected tracked EOL entry")
+        tokens = co_text(meta).strip().split()
+        safe = {"i/lf","i/crlf","i/mixed","i/-text","i/none","i/",
+                "w/lf","w/crlf","w/mixed","w/-text","w/none","w/",
+                "attr/","attr/text","attr/-text","attr/text=auto",
+                "eol=lf","eol=crlf"}
+        result[name] = [t if t in safe else "other" for t in tokens]
+    require(set(result) == set(index), "Tracked EOL inventory mismatch")
+    return result
+
+
+def co_dirty_rows(index):
+    status = co_call("status", "--porcelain=v1", "-z", "--untracked-files=no")[1]
+    fields = status.split(b"\0")
+    dirty = []
+    i = 0
+    while i < len(fields):
+        raw = fields[i]
+        i += 1
+        if not raw:
+            continue
+        require(len(raw) >= 4 and raw[2:3] == b" ", "Invalid tracked status entry")
+        code, name = co_text(raw[:2]), co_text(raw[3:])
+        require(name in index and all(c in " MTADRCU" for c in code),
+             "Unexpected tracked status path or type")
+        previous = None
+        if "R" in code or "C" in code:
+            require(i < len(fields), "Missing tracked rename source")
+            previous = co_text(fields[i]); i += 1
+            require(previous in index, "Unexpected tracked rename source")
+        dirty.append((code, name, previous))
+    require(len(dirty) <= 1000, "Tracked status exceeds bounded diagnostic")
+    return dirty
+
+
+def co_all_attributes(index):
+    keys = ("text", "eol", "filter", "working-tree-encoding", "ident", "crlf")
+    names = b"".join(name.encode("utf-8") + b"\0" for name in index)
+    raw = co_call("check-attr", "-z", "--stdin", *keys, input_bytes=names)[1]
+    vals = [co_text(v) for v in raw.split(b"\0")[:-1]]
+    require(len(vals) == len(index) * len(keys) * 3, "Unexpected Git attributes inventory")
+    result = {name: {} for name in index}
+    for i in range(0, len(vals), 3):
+        path, key, value = vals[i:i+3]
+        require(path in index and key in keys and key not in result[path],
+             "Unexpected Git attribute path or duplicate")
+        result[path][key] = value if value in ("set","unset","unspecified","auto","lf","crlf") else "other"
+    for attrs in result.values():
+        require(set(attrs) == set(keys) and attrs["filter"] in ("unspecified","unset")
+             and attrs["working-tree-encoding"] in ("unspecified","unset")
+             and attrs["ident"] in ("unspecified","unset")
+             and attrs["crlf"] in ("unspecified","unset")
+             and attrs["text"] in ("set","unset","unspecified","auto")
+             and attrs["eol"] in ("lf","crlf","unspecified","unset"),
+             "External filter, alternate encoding, ident or legacy crlf unsupported")
+    return result
+
+
+def co_config_summary():
+    result = {}
+    for key in ("core.autocrlf", "core.eol", "core.safecrlf", "core.filemode", "core.ignorecase",
+                "core.fsmonitor"):
+
+        code, raw = co_call("config", "--get", key, allowed=(0, 1))
+        value = co_text(raw).strip().lower()
+        result[key] = ("absent" if code == 1 else value
+                       if value in ("true","false","input","lf","crlf","native","warn") else "other")
+    require(result["core.fsmonitor"] in ("absent", "false"), "External Git fsmonitor unsupported")
+    return result
+
+
+
+# Exact hosted checkout observation run53019753228, job164169755857.
+# These are intrinsic index/EOL inconsistencies; every affected working leaf
+# was *already byte-identical* to the raw Git object. No worktree write or
+# broad dirty tolerance is allowed.
+EXACT_DIRTY_EOL = {
+    "blender_adapter/__init__.py": {"mode": "100644", "index": "0f159fe028a7aa213d4c4264ece74e84c03dbe35", "bytes": 4929, "crlf": 1, "lf": 121, "clean": "7a2cfd9e22ac290e989cd322a89d335062d9f6d0", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "blender_adapter/precision_avian_grid_host.py": {"mode": "100644", "index": "b5cb1c4f57aca1ceaabd51875357261605ee0ef6", "bytes": 23562, "crlf": 28, "lf": 336, "clean": "9b4db9315b04a8b0c5dfd51b7a31683f6ea28ab9", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "blender_adapter/precision_avian_source_observer.py": {"mode": "100644", "index": "1aa9f9e011c5279dc194017afea3730b617f639c", "bytes": 24895, "crlf": 400, "lf": 0, "clean": "244bbecd54422b035754d8f00e51ce713dbb3f1c", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "blender_adapter/precision_neutral_observer.py": {"mode": "100644", "index": "f08e02074298b05f0636ed3dd8b796bb7c179b4c", "bytes": 14605, "crlf": 291, "lf": 24, "clean": "066a3b73db7c8fbb002d51fcbef3128a18ad4c57", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_action_source.py": {"mode": "100644", "index": "fe01112a33c621a0f6f047b58c5c3eced2f5724d", "bytes": 13713, "crlf": 275, "lf": 0, "clean": "e3924a8dcfad57b6117c724b0522fb155e031705", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_avian_edges.py": {"mode": "100644", "index": "1eaf13da819b36752dea32fcfa1e827f6f351cbd", "bytes": 6893, "crlf": 103, "lf": 0, "clean": "742f5a71b592a9a66964a2a84b400d40502d932d", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_avian_owned_work.py": {"mode": "100644", "index": "fe97465cdbd07361966deb39812cd71befa58b2b", "bytes": 10845, "crlf": 4, "lf": 178, "clean": "275f4c74b07871fe57c1ecff8786e7c71d7be1b1", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_avian_scene_trust.py": {"mode": "100644", "index": "340f326e6ee1974861f65808b263bf4de4110f9a", "bytes": 5665, "crlf": 1, "lf": 97, "clean": "3b959aecaa7e1b7ed970a40230a3a4a5a7f37202", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_companion_dispatch.py": {"mode": "100644", "index": "7e4ba69ca73caa5f4fde5d97f23db0609e4c1009", "bytes": 4298, "crlf": 1, "lf": 99, "clean": "4698d448653be538f9285d2d2476ef44a749a30a", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_neutral_edges.py": {"mode": "100644", "index": "22562d27364ade3d49def575c640daced7da6b0a", "bytes": 3759, "crlf": 78, "lf": 0, "clean": "c5b01043b520b23fb7c5f02f977671c1b77a0876", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "object_core/precision_scalar_package.py": {"mode": "100644", "index": "549e25f686653a34bb1c84a0a6a80b52a0891d62", "bytes": 9224, "crlf": 190, "lf": 0, "clean": "90c2b7d04ef6b1a838da2472a12dbb6324064a5b", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "scripts/test_precision_neutral_observer.py": {"mode": "100644", "index": "cc313881c6af5cd835faa71e86bd1618eb4f7cc1", "bytes": 18909, "crlf": 402, "lf": 0, "clean": "a2da8995f68ac5cb7f79e7fcdf77aa298104253b", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/blender/test_installed_avian_source_observer.py": {"mode": "100644", "index": "0c010629a3f555ee4341e97c0f3f41964d5727d4", "bytes": 16860, "crlf": 239, "lf": 0, "clean": "2dbb9d14d1104e48d191c7a10fdca8dd0264620e", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_avian_edge_observation_contract.py": {"mode": "100644", "index": "e7d71bd8ba288706a551273de4210e216de0fff1", "bytes": 5484, "crlf": 1, "lf": 80, "clean": "92ceb3c4aeeb21b6339532ac74515160babd0173", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_avian_lean_host_rest_fingerprint.py": {"mode": "100644", "index": "e719e5002abd78403a8c20e21e7ed9ddbaffde00", "bytes": 15079, "crlf": 39, "lf": 0, "clean": "d3afcc3e9ffb57fbbe8f651242596b2727057a27", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_avian_source_observation_contract.py": {"mode": "100644", "index": "e8f1c90a7f5778c4dce0f154f477b84f20574cd7", "bytes": 4629, "crlf": 79, "lf": 0, "clean": "66167cd49fbe13aa71e28491b687cb01752929ba", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_precision_action_source.py": {"mode": "100644", "index": "2e1dae5e10ec44e2c0f46eda9650b1df6b1fa5fa", "bytes": 8904, "crlf": 167, "lf": 0, "clean": "fff748c0898683da065b6ad6115677f7cc354feb", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_precision_companion_dispatch.py": {"mode": "100644", "index": "81669c623731607e78750ddd77da6f14eee8367f", "bytes": 7511, "crlf": 129, "lf": 0, "clean": "22e370125bdd88f2be371933618e4ccdf0f351e9", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_precision_neutral_edge_rows_v2.py": {"mode": "100644", "index": "d2ed31eabffb71157cb0119f87eb2aaed1e0a2ba", "bytes": 3947, "crlf": 84, "lf": 0, "clean": "6b31a7f58a3b75f520a889ff4602722fbcdc6bbc", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+    "tests/core/test_precision_scalar_package.py": {"mode": "100644", "index": "598d4eb9859f38e92071c972702089d41ce9ec28", "bytes": 8495, "crlf": 159, "lf": 0, "clean": "6b7691424f6c9de4a92622f5480f3cb1e7ae5ab9", "eol": ["i/crlf", "w/crlf", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
+}
+EXACT_GIT_CONFIG = {
+    "core.autocrlf": "true", "core.eol": "absent", "core.filemode": "false",
+    "core.fsmonitor": "absent", "core.ignorecase": "true", "core.safecrlf": "absent",
+}
+
+
+def co_read_raw_blobs(index, sizes):
+    # One batch, bounded by the verified HEAD size inventory. No filters.
+    names = list(index)
+    request = b"".join(index[name][1].encode("ascii") + b"\n" for name in names)
+    data = co_call("cat-file", "--batch", input_bytes=request)[1]
+    limit = sum(sizes.values()) + 100 * len(index)
+    require(len(data) <= limit, "Tracked raw blob batch exceeded inventory limit")
+    result = {}
+    pos = 0
+    for name in names:
+        co_deadline()
+        mode, oid = index[name]
+        end = data.find(b"\n", pos, pos + 100)
+        require(end >= 0, "Tracked blob batch header unavailable")
+        expected = (oid + " blob " + str(sizes[name])).encode("ascii")
+        require(data[pos:end] == expected, "Tracked blob batch identity mismatch")
+        start, finish = end + 1, end + 1 + sizes[name]
+        blob = data[start:finish]
+        require(len(blob) == sizes[name] and data[finish:finish+1] == b"\n"
+                and co_git_hash(blob) == oid, "Exact tracked raw blob SHA mismatch")
+        result[name] = (mode, oid, blob)
+        pos = finish + 1
+    require(pos == len(data), "Unexpected trailing tracked raw blob bytes")
+    return result
+
+
+def verify_trial_checkout(checkout_root, deadline):
+    global CHECKOUT_ROOT, CHECKOUT_GIT_EXE, CHECKOUT_GIT_ENV, CHECKOUT_DEADLINE
+    CHECKOUT_DEADLINE = deadline
+    co_deadline()
+    require(os.environ.get("GITHUB_REF") == "refs/pull/452/merge"
+            and os.environ.get("GITHUB_REPOSITORY", "").casefold() == "jhodges0845/asset-assistant",
+            "Exact hosted PR452 scope required")
+    CHECKOUT_ROOT = checkout_root
+    CHECKOUT_GIT_EXE, CHECKOUT_GIT_ENV = co_safe_git_environment()
+    version = co_text(co_call("--version")[1]).strip()
+    require(version == "git version 2.56.1.windows.2", "Hosted Git version differs from observed trial")
+    head = co_text(co_call("rev-parse", "HEAD")[1]).strip()
+    require(head == os.environ["GITHUB_SHA"], "Checkout HEAD differs from exact event merge SHA")
+    index, sizes = co_index_and_head()
+    paths = co_verify_all_worktree_paths(index)
+    require(all(value is not None for value in paths.values()), "Tracked leaf absent")
+    attrs = co_all_attributes(index)
+    settings = co_config_summary()
+    require(settings == EXACT_GIT_CONFIG, "Git checkout configuration differs from observed exact law")
+    require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed before status")
+    eols = co_eol_rows(index)
+    dirty = co_dirty_rows(index)
+    require(len(dirty) == len(EXACT_DIRTY_EOL) and
+            {name: (code, old) for code, name, old in dirty}
+            == {name: (" M", None) for name in EXACT_DIRTY_EOL},
+            "Tracked status differs from exact twenty intrinsic EOL rows")
+    require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed after status")
+    raw_blobs = co_read_raw_blobs(index, sizes)
+    clean_count = 0
+    for name, (_, oid, blob) in raw_blobs.items():
+        co_deadline()
+        work = co_read_worktree(co_known_path(name), paths[name])
+        clean = co_text(co_call("hash-object", "--path="+name, "--stdin", input_bytes=work)[1]).strip()
+        require(len(clean) == 40 and all(c in "0123456789abcdef" for c in clean),
+                "Invalid exact filtered worktree Git hash")
+        if name in EXACT_DIRTY_EOL:
+            expected = EXACT_DIRTY_EOL[name]
+            normalized = blob.replace(b"\r\n", b"\n")
+            accepted = (index[name] == (expected["mode"], expected["index"])
+                        and sizes[name] == expected["bytes"]
+                        and blob.count(b"\r\n") == expected["crlf"] > 0
+                        and blob.count(b"\n") - expected["crlf"] == expected["lf"]
+                        and work == blob and {k: attrs[name][k] for k in expected["attrs"]} == expected["attrs"]
+                        and eols[name] == expected["eol"]
+                        and clean == co_git_hash(normalized) == expected["clean"]
+                        and clean != oid)
+            if not accepted:
+                print("TRIAL_CHECKOUT_HELD_ROW", json.dumps({"path": name, "type": "pinned_eol",
+                      "raw_sha": co_git_hash(work), "index_sha": oid, "clean_sha": clean,
+                      "raw_bytes": len(work), "index_bytes": len(blob)}), flush=True)
+                raise TrialError("Exact intrinsic EOL row mismatch")
+        else:
+            # Only Git's native built-in checkout representation under the
+            # pinned configuration/validated attributes may differ from raw
+            # index bytes. Require exact physical bytes, and exact clean SHA.
+            # The source snapshot still uses original raw Git blob bytes.
+            represented = co_call("cat-file", "--filters", "--path="+name, oid)[1]
+            accepted = work == represented and clean == oid
+            if not accepted:
+                print("TRIAL_CHECKOUT_HELD_ROW", json.dumps({"path": name, "type": "clean",
+                      "raw_sha": co_git_hash(work), "index_sha": oid, "clean_sha": clean,
+                      "checkout_sha": co_git_hash(represented), "raw_bytes": len(work),
+                      "checkout_bytes": len(represented)}), flush=True)
+                raise TrialError("Clean tracked exact checkout representation mismatch")
+            clean_count += 1
+    require(clean_count == 612 and co_index_and_head() == (index, sizes)
+            and co_verify_all_worktree_paths(index) == paths
+            and co_all_attributes(index) == attrs and co_config_summary() == settings
+            and co_eol_rows(index) == eols and co_dirty_rows(index) == dirty
+            and co_verify_all_worktree_paths(index) == paths,
+            "Exact checkout metadata changed during source verification")
+    co_deadline()
+    print("TRIAL_CHECKOUT_VERIFIED", json.dumps({"head": head, "tracked": len(index),
+          "intrinsic_exact_eol_rows": len(dirty), "clean_exact_native_checkout_rows": clean_count,
+          "raw_blob_sha_verified": len(raw_blobs), "all_filters_disabled": True},
+          sort_keys=True), flush=True)
+    return head, raw_blobs, paths, attrs, settings, eols, dirty
+
+
+def copy_tracked_source(checkout, source, verified, deadline):
+    global CHECKOUT_DEADLINE
+    CHECKOUT_DEADLINE = deadline
+    co_deadline()
+    head, raw_blobs, paths, attrs, settings, eols, dirty = verified
+    # No new source authority or untracked leaves; copy verified immutable bytes.
+    source.mkdir()
+    for name, (mode, oid, content) in raw_blobs.items():
+        co_deadline()
+        require(co_git_hash(content) == oid, "Verified immutable raw source changed")
         rel = Path(name)
-        require(mode in ("100644", "100755") and stage == "0" and rel.parts
-                and not rel.is_absolute() and not rel.drive
-                and all(p.casefold() not in ("..", ".git") and p.rstrip(" .") == p
-                        and ":" not in p for p in rel.parts),
-                "Unsupported tracked source entry")
-        content = checked_command(["git", "-C", str(checkout), "cat-file", "blob", oid])
-        require(hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0"
-                             + content).hexdigest() == oid, "Tracked source blob changed")
+        co_known_path(name)
         dest = source / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         require(not dest.exists(), "Tracked source collision")
-        dest.write_bytes(content)
+        require(dest.write_bytes(content) == len(content), "Exact raw source write length mismatch")
+        ensure_regular(dest)
+        first = dest.lstat()
+        require(dest.resolve(strict=True) == dest and source in dest.parents
+                and first.st_nlink == 1 and first.st_size == len(content),
+                "Copied raw source identity/length mismatch")
+        with dest.open("rb") as stream:
+            require(co_signature(os.fstat(stream.fileno())) == co_signature(first),
+                    "Copied raw source open identity changed")
+            readback = stream.read(len(content)+1)
+            require(co_signature(os.fstat(stream.fileno())) == co_signature(first),
+                    "Copied raw source read identity changed")
+        require(co_signature(dest.lstat()) == co_signature(first)
+                and readback == content and co_git_hash(readback) == oid
+                and hashlib.sha256(readback).digest() == hashlib.sha256(content).digest(),
+                "Copied raw source exact byte/SHA readback mismatch")
+    # Revalidate unchanged checkout metadata after the source copy.
+    index, sizes = co_index_and_head()
+    require(index == {name: (mode, oid) for name, (mode, oid, _) in raw_blobs.items()}
+            and sizes == {name: len(content) for name, (_, _, content) in raw_blobs.items()}
+            and co_text(co_call("rev-parse", "HEAD")[1]).strip() == head
+            and co_verify_all_worktree_paths(index) == paths and co_all_attributes(index) == attrs
+            and co_config_summary() == settings and co_eol_rows(index) == eols
+            and co_dirty_rows(index) == dirty and co_verify_all_worktree_paths(index) == paths,
+            "Exact checked source state changed before isolated trial")
+    co_deadline()
     return head
 
 
-def immutable_copy(source, dest):
-    # Copy only verified regular leaves; no reparse traversal.
-    before = inventory(source)
-    shutil.copytree(source, dest)
-    require(inventory(dest) == before and inventory(source) == before,
+def immutable_copy(source, dest, deadline):
+    # Copy only verified regular leaves; no reparse traversal, byte and wall bound.
+    before = inventory(source, deadline)
+    def bounded_copy(src, dst):
+        phase_check(deadline)
+        result = shutil.copy2(src, dst)
+        phase_check(deadline)
+        return result
+    shutil.copytree(source, dest, copy_function=bounded_copy)
+    require(inventory(dest, deadline) == before and inventory(source, deadline) == before,
             "Tool copy not byte-identical")
     return before
 
@@ -759,7 +1194,17 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
 
 
 def parent():
+    parent_start = time.monotonic()
     host_guard()
+    # Runner first step records system-wide QPC clock before checkout/setup.
+    # If unavailable or incompatible with Python's monotonic clock, hold.
+    job_start = float(os.environ["AA_CI_JOB_MONOTONIC"])
+    require(job_start > 0 and 0 <= parent_start - job_start < 150,
+            "Hosted job wall reserve unavailable or exhausted")
+    preaccount_deadline = min(parent_start + TRIAL_PREACCOUNT_SECONDS, job_start + 150)
+    pip_cutoff = min(parent_start + TRIAL_PIP_CUTOFF_SECONDS, job_start + 210)
+    launch_cutoff = min(parent_start + TRIAL_LAUNCH_CUTOFF_SECONDS, job_start + 300)
+    postcheck_cutoff = min(parent_start + TRIAL_POSTCHECK_CUTOFF_SECONDS, job_start + 520)
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
     for root_path in (runner_temp, checkout):
@@ -779,6 +1224,7 @@ def parent():
         root_identity = box_identity(root)
         source, tools, coverage, output = (root / n for n in ("src", "python", "coverage", "result"))
         require(root.parent == runner_temp and len(str(root)) < 100, "Unsupported trial scratch")
+        verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
         domain = os.environ["COMPUTERNAME"]
         name = "aa_ci_" + secrets.token_hex(5)
         profile_key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
@@ -797,6 +1243,7 @@ def parent():
         info = UserInfo1(name, C.addressof(pw), 0, 1, None, "Disposable precision test account",
                          0x0001 | 0x0200, None)  # UF_SCRIPT | UF_NORMAL_ACCOUNT
         param = DWORD()
+        phase_check(preaccount_deadline, "Pre-account wall budget exceeded; no account attempted")
         account_attempted = True
         status = net_add(None, 1, C.byref(info), C.byref(param))
         if status != 0:
@@ -807,27 +1254,31 @@ def parent():
             raise TrialError("Trial account creation failed; exact account absent")
         created = True
         sid = account_sid(domain, name)
-        acl(root, parent_sid, sid, output)
-        head = copy_tracked_source(checkout, source)
+        acl(root, parent_sid, sid, output, pip_cutoff)
+        head = copy_tracked_source(checkout, source, verified_checkout,
+                                   min(time.monotonic() + TRIAL_POSTCOPY_SECONDS, pip_cutoff))
         # Copy exact setup-python runtime rather than changing its ACL.
-        immutable_copy(Path(sys.executable).parent, tools)
+        immutable_copy(Path(sys.executable).parent, tools, pip_cutoff)
+        phase_check(pip_cutoff, "Tool preparation exceeded pre-pip wall reserve")
         coverage.mkdir()
         checked_command([sys.executable, "-I", "-B", "-m", "pip", "--disable-pip-version-check",
                          "install", "--no-deps", "--target", str(coverage), "coverage==7.17.0"],
                         timeout=90)
-        initial = {key: inventory(path) for key, path in
+        phase_check(launch_cutoff, "Preparation exceeded child launch reserve")
+        initial = {key: inventory(path, launch_cutoff) for key, path in
                    (("source", source), ("python", tools), ("coverage", coverage))}
         output.joinpath("temp").mkdir()
         assert_access(root, parent_sid, sid, protected=True)
         for read_only in (source, tools, coverage):
-            verify_readonly_tree(read_only, parent_sid, sid)
+            verify_readonly_tree(read_only, parent_sid, sid, launch_cutoff)
         assert_access(output, parent_sid, sid, writable=True)
         assert_access(output / "temp", parent_sid, sid, writable=True)
         print("TRIAL_ACL_READBACK exact_inputs_read_execute=True exact_results_modify=True",
               flush=True)
-        input_ids = {path: directory_identities(path) for path in (source, tools, coverage)}
+        input_ids = {path: directory_identities(path, launch_cutoff) for path in (source, tools, coverage)}
         output_id = box_identity(output)
         # The child results are isolated; preserve evidence from any failure, but not false green.
+        phase_check(launch_cutoff, "Insufficient hosted wall reserve for child and cleanup")
         try:
             accounting = launch(domain, name, pw, sid, tools / "python.exe", source, output,
                                 coverage, expected_profile, state)
@@ -844,11 +1295,13 @@ def parent():
                 "Incomplete trial receipt")
         sanitized_evidence(root, root_identity, output, output_id, True)
         for key, path in (("source", source), ("python", tools), ("coverage", coverage)):
-            require(directory_identities(path) == input_ids[path] and inventory(path) == initial[key],
+            require(directory_identities(path, postcheck_cutoff) == input_ids[path]
+                    and inventory(path, postcheck_cutoff) == initial[key],
                     "Protected input directory or inventory changed")
-            verify_readonly_tree(path, parent_sid, sid)
+            verify_readonly_tree(path, parent_sid, sid, postcheck_cutoff)
         assert_access(root, parent_sid, sid, protected=True)
         assert_access(output, parent_sid, sid, writable=True)
+        phase_check(postcheck_cutoff, "Post-trial verification exceeded cleanup reserve")
         print("TRIAL_RESULT", json.dumps({"head": head, "accounting": accounting,
                                            "commands": receipt["commands"]}, sort_keys=True))
     finally:
