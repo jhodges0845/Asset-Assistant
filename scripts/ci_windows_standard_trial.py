@@ -1503,7 +1503,117 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
                     "Exact per-module coverage gate not observed")
 
 
-def parent(checkout_only=False, preaccount_only=False):
+def scratch_dacl_read_only(root, parent_sid, deadline):
+    # Query only the newly created, exactly scoped empty scratch. Never emit
+    # raw paths, SIDs, account names, token or security descriptor bytes.
+    phase_check(deadline)
+    expected = {"system": well_known_sid(22), "parent": parent_sid,
+                "builtin_administrators": well_known_sid(26),
+                "owner_rights": well_known_sid(71)}
+    def relationship(sid):
+        flags = {label: sid == value for label, value in expected.items()}
+        flags["unknown"] = not any(flags.values())
+        return flags
+    owner, dacl, descriptor = P(), P(), P()
+    status = get_named_security(str(root), 1, 0x1 | 0x4, C.byref(owner), None,
+                                C.byref(dacl), None, C.byref(descriptor))
+    try:
+        require(status == 0 and owner.value and dacl.value and descriptor.value,
+                "Cannot read diagnostic scratch DACL")
+        control, revision = W.WORD(), DWORD()
+        require(get_security_control(descriptor, C.byref(control), C.byref(revision)),
+                "Cannot read diagnostic scratch DACL control")
+        info = (DWORD * 3)()
+        require(get_acl_info(dacl, info, C.sizeof(info), 2)
+                and 1 <= info[0] <= 12 and 8 <= info[1] <= 4096,
+                "Cannot inspect bounded diagnostic scratch DACL")
+        rows = []
+        for index in range(info[0]):
+            phase_check(deadline)
+            ace = P()
+            require(get_ace(dacl, index, C.byref(ace)) and ace.value
+                    and dacl.value + 8 <= ace.value <= dacl.value + info[1] - 4,
+                    "Invalid diagnostic scratch ACE boundary")
+            typ = C.c_ubyte.from_address(ace.value).value
+            flags = C.c_ubyte.from_address(ace.value + 1).value
+            size = W.WORD.from_address(ace.value + 2).value
+            require(4 <= size <= 4096 and ace.value + size <= dacl.value + info[1],
+                    "Invalid diagnostic scratch ACE size")
+            row = {"type": typ, "flags": flags, "inherited": bool(flags & 16)}
+            if typ in (0, 1):
+                require(size >= 16, "Invalid diagnostic standard ACE size")
+                sid_ptr = ace.value + 8
+                sub_count = C.c_ubyte.from_address(sid_ptr + 1).value
+                length = 8 + 4 * sub_count
+                require(8 <= length <= 68 and length + 8 <= size,
+                        "Invalid diagnostic standard ACE SID boundary")
+                principal = sid_bytes(P(sid_ptr))
+                require(len(principal) == length, "Invalid diagnostic standard ACE SID length")
+                row.update({"mask": DWORD.from_address(ace.value + 4).value,
+                            "principal": relationship(principal)})
+            else:
+                # Other ACE formats have different SID layouts; no parse/deref.
+                row.update({"mask": None, "principal": {"unknown": True}})
+            rows.append(row)
+        phase_check(deadline)
+        print("TRIAL_SCRATCH_DACL_METADATA", json.dumps({
+              "path_category": "new_empty_mkdtemp_root", "owner": relationship(sid_bytes(owner)),
+              "protected": bool(control.value & 0x1000), "ace_count": len(rows),
+              "aces": rows, "acl_mutated": False, "account_creation": False},
+              sort_keys=True), flush=True)
+    finally:
+        if descriptor.value:
+            local_free(descriptor)
+
+
+def scratch_dacl_ancestors(runner_temp):
+    require(runner_temp.is_absolute(), "Diagnostic runner temp is not absolute")
+    identities = []
+    for item in tuple(reversed(runner_temp.parents)) + (runner_temp,):
+        item_id = box_identity(item)  # rejects reparse before resolving child
+        require(item.resolve(strict=True) == item, "Noncanonical diagnostic scratch ancestor")
+        identities.append(item_id)
+    return tuple(identities)
+
+
+def scratch_dacl_only_trial(runner_temp, deadline):
+    require(os.environ.get("GITHUB_REF") == "refs/pull/452/merge"
+            and os.environ.get("GITHUB_REPOSITORY", "").casefold() == "jhodges0845/asset-assistant"
+            and os.environ.get("GITHUB_HEAD_REF") == "avian-prepared-grid-path-budget-dec31"
+            and os.environ.get("GITHUB_BASE_REF") == "main"
+            and sys.version_info[:3] == (3, 12, 10),
+            "Exact hosted PR452 and CPython diagnostic scope required")
+    phase_check(deadline)
+    parent_sid, _ = identity(current_process())
+    require(parent_sid != well_known_sid(22), "LocalSystem diagnostic parent unsupported")
+    ancestor_ids = scratch_dacl_ancestors(runner_temp)
+    phase_check(deadline)
+    root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
+    root_id = None
+    try:
+        root_id = box_identity(root)
+        require(root.parent == runner_temp and len(str(root)) < 100
+                and scratch_dacl_ancestors(runner_temp) == ancestor_ids
+                and root.resolve(strict=True) == root and box_identity(root) == root_id,
+                "Unsupported diagnostic scratch")
+        require(not any(root.iterdir()), "Diagnostic scratch is not empty")
+        scratch_dacl_read_only(root, parent_sid, deadline)
+    finally:
+        require(root_id is not None and root.parent == runner_temp
+                and scratch_dacl_ancestors(runner_temp) == ancestor_ids
+                and box_identity(root) == root_id and root.resolve(strict=True) == root
+                and not any(root.iterdir()),
+                "Diagnostic scratch cleanup held: identity or emptiness not established")
+        root.rmdir()
+        require(not os.path.lexists(root), "Diagnostic scratch cleanup failed")
+        print("TRIAL_SCRATCH_DACL_CLEANUP exact_scratch_removed=True account_creation_not_attempted=True",
+              flush=True)
+    phase_check(deadline)
+    print("TRIAL_SCRATCH_DACL_ONLY_COMPLETE read_only_acl=True account_creation=False "
+          "runtime_copy=False child_execution=False", flush=True)
+
+
+def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False):
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -1517,6 +1627,15 @@ def parent(checkout_only=False, preaccount_only=False):
     postcheck_cutoff = min(parent_start + TRIAL_POSTCHECK_CUTOFF_SECONDS, job_start + 520)
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
+    require(sum((checkout_only, preaccount_only, scratch_acl_only)) <= 1,
+            "Unexpected diagnostic modes")
+    if scratch_acl_only:
+        require(checkout.is_absolute() and runner_temp.is_absolute()
+                and runner_temp != checkout and runner_temp not in checkout.parents
+                and checkout not in runner_temp.parents,
+                "Diagnostic scratch overlaps checkout")
+        scratch_dacl_only_trial(runner_temp, preaccount_deadline)
+        return
     for root_path in (runner_temp, checkout):
         require(root_path.is_absolute() and root_path == root_path.resolve(strict=True),
                 "Runner path is not canonical")
@@ -1525,7 +1644,6 @@ def parent(checkout_only=False, preaccount_only=False):
     require(runner_temp != checkout and runner_temp not in checkout.parents,
             "Runner workspace and trial scratch overlap")
     if checkout_only or preaccount_only:
-        require(not (checkout_only and preaccount_only), "Unexpected diagnostic modes")
         verify_trial_checkout(checkout, preaccount_deadline)
         if preaccount_only:
             preflight_python_projection(preaccount_deadline)
@@ -1656,6 +1774,8 @@ if __name__ == "__main__":
             parent(checkout_only=True)
         elif sys.argv[1:] == ["--preaccount-only"]:
             parent(preaccount_only=True)
+        elif sys.argv[1:] == ["--scratch-acl-only"]:
+            parent(scratch_acl_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:
