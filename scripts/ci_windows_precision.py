@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Disposable GitHub-hosted Windows standard-user precision CI trial.
+"""Required precision suite in a disposable GitHub-hosted natural standard-user sandbox.
 
-This is a trial, not a replacement for the existing required Windows check.
-Never invoke this script on a personal PC or a self-hosted runner.
+The parent proves the immutable event checkout and pinned runtime, creates
+only an isolated account/scratch, verifies the natural child token and exact
+access, then requires the existing suite and independent coverage reports.
+Never run the parent on a personal PC or self-hosted/untrusted runner.
 """
 import ctypes as C
 from ctypes import wintypes as W
@@ -497,16 +499,123 @@ def checked_command(argv, **kwargs):
     return result.stdout
 
 
+CI_REPOSITORY = "jhodges0845/Asset-Assistant"
+CI_REPOSITORY_ID = 1358664342
+CI_OWNER_ID = 41268044
+CI_EVENT_HEAD = None
+CI_EVENT_PARENTS = ()
+CI_CONTEXT_MODE = None
+CI_HELPER_REL = "scripts/ci_windows_precision.py"
+
+
+def ci_context_law(meta, event):
+    # Pure validation; the caller workflow context is used for workflow_call.
+    # Unknown/fork/local/pull_request_target context never creates an account.
+    def sha(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+    def repo(value):
+        return (type(value) is dict and value.get("id") == CI_REPOSITORY_ID
+                and isinstance(value.get("full_name"), str)
+                and value["full_name"].casefold() == CI_REPOSITORY.casefold()
+                and type(value.get("owner")) is dict and value["owner"].get("id") == CI_OWNER_ID)
+    def branch(value):
+        return (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", value)
+                and ".." not in value and "//" not in value and not value.endswith(("/", ".", ".lock")))
+    def tag(value):
+        return (isinstance(value, str) and re.fullmatch(r"v[0-9][A-Za-z0-9._+-]{0,63}", value)
+                and ".." not in value and not value.endswith((".", ".lock")))
+    require(type(event) is dict and repo(event.get("repository"))
+            and meta.get("actions") == "true" and meta.get("runner_environment") == "github-hosted"
+            and meta.get("runner_os") == "Windows" and meta.get("repository", "").casefold() == CI_REPOSITORY.casefold()
+            and meta.get("repository_id") == str(CI_REPOSITORY_ID)
+            and meta.get("owner_id") == str(CI_OWNER_ID)
+            and meta.get("job") == "precision-package-io-windows"
+            and sha(meta.get("sha")) and meta.get("workflow_sha") == meta["sha"],
+            "Unsupported or ambiguous hosted precision CI identity")
+    ref, ref_name, ref_type = meta.get("ref", ""), meta.get("ref_name", ""), meta.get("ref_type", "")
+    kind, workflow, workref = meta.get("event"), meta.get("workflow"), meta.get("workflow_ref")
+    head_ref, base_ref = meta.get("head_ref", ""), meta.get("base_ref", "")
+    direct = workflow == "Tests" and workref == meta["repository"] + "/.github/workflows/tests.yml@" + ref
+    release = workflow == "Release" and workref == meta["repository"] + "/.github/workflows/release.yml@" + ref
+    trusted_branch = (ref_type == "branch" and ref_name in ("main", "visual-testing")
+                      and ref == "refs/heads/" + ref_name)
+    trusted_tag = ref_type == "tag" and bool(tag(ref_name)) and ref == "refs/tags/" + ref_name
+    if kind == "pull_request":
+        match = re.fullmatch(r"refs/pull/([1-9][0-9]{0,9})/merge", ref)
+        pr = event.get("pull_request")
+        require(direct and match and ref_type == "branch" and ref_name == match.group(1) + "/merge"
+                and event.get("number") == int(match.group(1)) and type(pr) is dict
+                and event.get("action") in ("opened", "synchronize", "reopened")
+                and pr.get("state") == "open" and pr.get("merge_commit_sha") == meta["sha"],
+                "Unsupported or ambiguous pull request merge context")
+        head, base = pr.get("head"), pr.get("base")
+        require(type(head) is dict and type(base) is dict
+                and repo(head.get("repo")) and repo(base.get("repo"))
+                and sha(head.get("sha")) and sha(base.get("sha"))
+                and bool(branch(head.get("ref"))) and head.get("ref") == head_ref
+                and base.get("ref") == base_ref and base_ref in ("main", "visual-testing"),
+                "Foreign, unsupported or ambiguous pull request context")
+        return "same_repo_pr", (base["sha"], head["sha"])
+    require(not head_ref and not base_ref, "Unexpected pull request identity in non-PR event")
+    if kind == "push":
+        require(event.get("ref") == ref and event.get("after") == meta["sha"]
+                and event.get("deleted") is False, "Ambiguous push provenance")
+        if direct and trusted_branch:
+            return "same_repo_branch_push", ()
+        if release and trusted_tag and event.get("created") is True:
+            return "same_repo_release_tag", ()
+        raise TrialError("Unsupported hosted push or release context")
+    if kind == "workflow_dispatch":
+        require(event.get("ref") in (ref, ref_name) and (trusted_branch or trusted_tag),
+                "Unsupported or ambiguous explicit dispatch context")
+        require(direct or release, "Unexpected dispatch workflow identity")
+        return ("same_repo_release_dispatch" if release else "same_repo_tests_dispatch"), ()
+    raise TrialError("Unsupported hosted event type")
+
+
 def host_guard():
-    # These are required in addition to the explicit workflow job condition.
-    require(os.environ.get("GITHUB_ACTIONS") == "true"
-            and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
-            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-            and os.environ.get("RUNNER_OS") == "Windows",
-            "Trial requires disposable GitHub-hosted Windows pull_request runner")
-    require(sys.version_info[:2] == (3, 12) and sys.prefix == sys.base_prefix,
-            "Trial requires pinned setup-python 3.12 runtime")
+    global CI_EVENT_HEAD, CI_EVENT_PARENTS, CI_CONTEXT_MODE
+    require(sys.version_info[:3] == (3, 12, 10) and sys.prefix == sys.base_prefix,
+            "Precision CI requires pinned setup-python 3.12.10 runtime")
+    names = {"actions": "GITHUB_ACTIONS", "runner_environment": "RUNNER_ENVIRONMENT",
+             "runner_os": "RUNNER_OS", "repository": "GITHUB_REPOSITORY",
+             "repository_id": "GITHUB_REPOSITORY_ID", "owner_id": "GITHUB_REPOSITORY_OWNER_ID",
+             "job": "GITHUB_JOB", "sha": "GITHUB_SHA", "workflow_sha": "GITHUB_WORKFLOW_SHA",
+             "ref": "GITHUB_REF", "ref_name": "GITHUB_REF_NAME", "ref_type": "GITHUB_REF_TYPE",
+             "event": "GITHUB_EVENT_NAME", "workflow": "GITHUB_WORKFLOW",
+             "workflow_ref": "GITHUB_WORKFLOW_REF", "head_ref": "GITHUB_HEAD_REF",
+             "base_ref": "GITHUB_BASE_REF"}
+    meta = {key: os.environ.get(name, "") for key, name in names.items()}
+    # Same trusted hosted context is verified by inline workflow before any
+    # checkout or helper execution, then repeated before any account action.
+    require(meta["actions"] == "true" and meta["runner_environment"] == "github-hosted"
+            and meta["runner_os"] == "Windows" and meta["repository"].casefold() == CI_REPOSITORY.casefold(),
+            "Hosted precision CI only")
+    event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+    runner_temp = Path(os.environ["RUNNER_TEMP"])
+    require(event_path.is_absolute() and runner_temp.is_absolute() and runner_temp in event_path.parents
+            and event_path.name == "event.json", "Unsupported hosted event payload path")
+    for item in tuple(reversed(event_path.parents)) + (event_path,):
+        ensure_regular(item, directory=item != event_path)
+        require(item.resolve(strict=True) == item, "Noncanonical hosted event payload ancestry")
+    before = event_path.lstat()
+    require(before.st_ino != 0 and before.st_nlink == 1 and 0 < before.st_size <= 1024 * 1024,
+            "Unsupported hosted event payload identity or size")
+    signature = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_nlink)
+    with event_path.open("rb") as stream:
+        require(signature(os.fstat(stream.fileno())) == signature(before), "Hosted event open identity changed")
+        data = stream.read(before.st_size+1)
+        require(len(data) == before.st_size and signature(os.fstat(stream.fileno())) == signature(before),
+                "Hosted event payload changed")
+    require(signature(event_path.lstat()) == signature(before)
+            and hashlib.sha256(data).hexdigest() == os.environ.get("AA_CI_EVENT_SHA256"),
+            "Hosted event payload differs from pre-execution proof")
+    mode, parents = ci_context_law(meta, json.loads(data.decode("utf-8")))
+    require(mode == os.environ.get("AA_CI_CONTEXT_MODE"), "Hosted event mode differs from pre-execution proof")
+    CI_EVENT_HEAD, CI_EVENT_PARENTS, CI_CONTEXT_MODE = meta["sha"], parents, mode
     no_thread_token()
+    print("TRIAL_HOST_CONTEXT", json.dumps({"mode": mode, "same_repo": True,
+          "event_sha_exact": True, "workflow_sha_exact": True}, sort_keys=True), flush=True)
 
 
 def acl(root, parent_sid, child_sid, result_dir, deadline):
@@ -686,7 +795,7 @@ def co_index_and_head():
         size = int(size_text)
         require(0 <= size <= 16 * 1024 ** 2, "Tracked object size unsupported")
         sizes[name] = size
-    require(index == head and len(index) == 633 and
+    require(index == head and 1 <= len(index) <= 1000 and
             sum(sizes.values()) + 100 * len(index) <= 16 * 1024 ** 2,
             "Tracked index/HEAD or exact inventory bound mismatch")
     return index, sizes
@@ -771,10 +880,10 @@ def co_config_summary():
 
 
 
-# Exact hosted checkout observation run53019753228, job164169755857.
-# These are intrinsic index/EOL inconsistencies; every affected working leaf
-# was *already byte-identical* to the raw Git object. No worktree write or
-# broad dirty tolerance is allowed.
+# Historical intrinsic index/EOL inconsistencies, pinned by exact raw Git blob.
+# Only a byte-identical working leaf may qualify under this representation.
+# Changed/new blobs must satisfy the ordinary exact native and clean-SHA law.
+# No worktree write or broad dirty tolerance is allowed.
 EXACT_DIRTY_EOL = {
     "blender_adapter/__init__.py": {"mode": "100644", "index": "0f159fe028a7aa213d4c4264ece74e84c03dbe35", "bytes": 4929, "crlf": 1, "lf": 121, "clean": "7a2cfd9e22ac290e989cd322a89d335062d9f6d0", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
     "blender_adapter/precision_avian_grid_host.py": {"mode": "100644", "index": "b5cb1c4f57aca1ceaabd51875357261605ee0ef6", "bytes": 23562, "crlf": 28, "lf": 336, "clean": "9b4db9315b04a8b0c5dfd51b7a31683f6ea28ab9", "eol": ["i/mixed", "w/mixed", "attr/text", "eol=lf"], "attrs": {"eol": "lf", "filter": "unspecified", "text": "set", "working-tree-encoding": "unspecified"}},
@@ -829,69 +938,72 @@ def co_read_raw_blobs(index, sizes):
     return result
 
 
-def checkout_status_presence_law(dirty, expected_status):
-    # No changed/extra/staged/rename/duplicate status row is accepted.
-    actual = {name: (code, old) for code, name, old in dirty}
-    unique = len(dirty) == len(actual)
-    exact = unique and actual == expected_status
-    missing_only = (unique and len(actual) < len(expected_status)
-                    and all(expected_status.get(name) == row for name, row in actual.items()))
-    return actual, exact, missing_only
-
-
-def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False,
-                          content_authoritative=False):
-    require(not (status_diagnostic and content_authoritative), "Unexpected checkout proof modes")
+def verify_trial_checkout(checkout_root, deadline):
     global CHECKOUT_ROOT, CHECKOUT_GIT_EXE, CHECKOUT_GIT_ENV, CHECKOUT_DEADLINE
     CHECKOUT_DEADLINE = deadline
     co_deadline()
-    require(os.environ.get("GITHUB_REF") == "refs/pull/452/merge"
-            and os.environ.get("GITHUB_REPOSITORY", "").casefold() == "jhodges0845/asset-assistant",
-            "Exact hosted PR452 scope required")
+    require(CI_CONTEXT_MODE is not None and CI_EVENT_HEAD is not None,
+            "Missing verified same-repository event context")
     CHECKOUT_ROOT = checkout_root
     CHECKOUT_GIT_EXE, CHECKOUT_GIT_ENV = co_safe_git_environment()
     version = co_text(co_call("--version")[1]).strip()
-    require(version == "git version 2.56.1.windows.2", "Hosted Git version differs from observed trial")
+    require(version == "git version 2.56.1.windows.2", "Hosted Git version differs from qualified runtime")
     head = co_text(co_call("rev-parse", "HEAD")[1]).strip()
-    require(head == os.environ["GITHUB_SHA"], "Checkout HEAD differs from exact event merge SHA")
+    require(head == CI_EVENT_HEAD and head == os.environ["GITHUB_SHA"],
+            "Checkout HEAD differs from exact event SHA")
+    if CI_EVENT_PARENTS:
+        commit = co_call("cat-file", "-p", head)[1].split(b"\n\n", 1)[0]
+        parents = tuple(co_text(line[7:]) for line in commit.split(b"\n") if line.startswith(b"parent "))
+        require(parents == CI_EVENT_PARENTS, "Checkout merge parents differ from same-repository event")
     index, sizes = co_index_and_head()
     paths = co_verify_all_worktree_paths(index)
     require(all(value is not None for value in paths.values()), "Tracked leaf absent")
     attrs = co_all_attributes(index)
     settings = co_config_summary()
-    require(settings == EXACT_GIT_CONFIG, "Git checkout configuration differs from observed exact law")
+    require(settings == EXACT_GIT_CONFIG, "Git checkout configuration differs from qualified law")
+    # Bind the running privileged helper to the exact independently checked
+    # raw HEAD blob before any account or scratch creation.
+    helper = co_known_path(CI_HELPER_REL)
+    require(Path(__file__) == helper and CI_HELPER_REL in index
+            and 0 < sizes[CI_HELPER_REL] <= 256 * 1024,
+            "Unexpected privileged helper source path")
+    helper_bytes = co_read_worktree(helper, paths[CI_HELPER_REL])
+    require(co_git_hash(helper_bytes) == index[CI_HELPER_REL][1]
+            == os.environ.get("AA_CI_HELPER_GIT_SHA"),
+            "Privileged helper differs from workflow raw HEAD proof")
     require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed before status")
     eols = co_eol_rows(index)
     dirty = co_dirty_rows(index)
-    expected_status = {name: (" M", None) for name in EXACT_DIRTY_EOL}
-    actual_status, status_matches, strict_missing_only = checkout_status_presence_law(
-        dirty, expected_status)
+    # Historical intrinsic EOL rows are allowed only for the exact pinned
+    # raw Git blob that was qualified; changed/new files must satisfy the
+    # ordinary exact native representation and clean-SHA law.
+    pinned = {name: item for name, item in EXACT_DIRTY_EOL.items()
+              if index.get(name) == (item["mode"], item["index"])}
+    expected_status = {name: (" M", None) for name in pinned}
+    actual_status = {name: (code, old) for code, name, old in dirty}
+    unique = len(dirty) == len(actual_status)
+    status_matches = unique and actual_status == expected_status
+    missing_only = (unique and len(actual_status) < len(expected_status)
+                    and all(expected_status.get(name) == row for name, row in actual_status.items()))
     if not status_matches:
-        # co_dirty_rows already restricts names to the exact tracked index,
-        # status codes to a fixed alphabet, and total rows to at most 1000.
-        print("TRIAL_CHECKOUT_STATUS_MISMATCH",
-              json.dumps({"expected": sorted((code, name, old) for name, (code, old)
-                                              in expected_status.items()),
-                          "actual": dirty, "expected_count": len(expected_status),
-                          "actual_count": len(dirty)}, sort_keys=True), flush=True)
-    # Status presence is only a candidate, never proof of clean content.
-    # The prior diagnostic may inspect a missing-only subset and still holds.
-    # The explicit content-authoritative preproof may return only after
-    # all exact bytes/attrs/hashes and stable final metadata are proven.
-    require(status_matches or ((status_diagnostic or content_authoritative) and strict_missing_only),
-            "Tracked status differs from exact twenty intrinsic EOL rows")
+        print("TRIAL_CHECKOUT_STATUS_MISMATCH", json.dumps({
+              "actual": dirty, "missing_expected": sorted(set(expected_status) - set(actual_status)),
+              "expected_count": len(expected_status), "actual_count": len(dirty)},
+              sort_keys=True), flush=True)
+    # Missing rows can be inspected read-only for a failure diagnosis but
+    # never qualify the strict gate or return a source snapshot.
+    require(status_matches or missing_only, "Tracked status differs from exact pinned intrinsic EOL rows")
     require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed after status")
     raw_blobs = co_read_raw_blobs(index, sizes)
     clean_count = 0
-    pinned_status_rows = []
     for name, (_, oid, blob) in raw_blobs.items():
         co_deadline()
         work = co_read_worktree(co_known_path(name), paths[name])
         clean = co_text(co_call("hash-object", "--path="+name, "--stdin", input_bytes=work)[1]).strip()
         require(len(clean) == 40 and all(c in "0123456789abcdef" for c in clean),
                 "Invalid exact filtered worktree Git hash")
-        if name in EXACT_DIRTY_EOL:
-            expected = EXACT_DIRTY_EOL[name]
+        if name in pinned:
+            expected = pinned[name]
             normalized = blob.replace(b"\r\n", b"\n")
             accepted = (index[name] == (expected["mode"], expected["index"])
                         and sizes[name] == expected["bytes"]
@@ -906,17 +1018,7 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False,
                       "raw_sha": co_git_hash(work), "index_sha": oid, "clean_sha": clean,
                       "raw_bytes": len(work), "index_bytes": len(blob)}), flush=True)
                 raise TrialError("Exact intrinsic EOL row mismatch")
-            if status_diagnostic or content_authoritative:
-                pinned_status_rows.append({"path": name, "status_present": name in actual_status,
-                    "raw_equals_index": work == blob, "raw_sha": co_git_hash(work), "index_sha": oid,
-                    "clean_sha": clean, "raw_bytes": len(work), "index_bytes": len(blob),
-                    "crlf": blob.count(b"\r\n"), "lf_only": blob.count(b"\n") - blob.count(b"\r\n"),
-                    "eol": eols[name], "attrs": {k: attrs[name][k] for k in expected["attrs"]}})
         else:
-            # Only Git's native built-in checkout representation under the
-            # pinned configuration/validated attributes may differ from raw
-            # index bytes. Require exact physical bytes, and exact clean SHA.
-            # The source snapshot still uses original raw Git blob bytes.
             represented = co_call("cat-file", "--filters", "--path="+name, oid)[1]
             accepted = work == represented and clean == oid
             if not accepted:
@@ -926,33 +1028,23 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False,
                       "checkout_bytes": len(represented)}), flush=True)
                 raise TrialError("Clean tracked exact checkout representation mismatch")
             clean_count += 1
-    require(clean_count == 613 and co_index_and_head() == (index, sizes)
+    require(clean_count == len(index)-len(pinned) and co_index_and_head() == (index, sizes)
             and co_verify_all_worktree_paths(index) == paths
             and co_all_attributes(index) == attrs and co_config_summary() == settings
             and co_eol_rows(index) == eols and co_dirty_rows(index) == dirty
             and co_verify_all_worktree_paths(index) == paths,
             "Exact checkout metadata changed during source verification")
     co_deadline()
-    if status_diagnostic or content_authoritative:
-        require(len(pinned_status_rows) == len(EXACT_DIRTY_EOL), "Incomplete pinned status byte proof")
-        print("TRIAL_CHECKOUT_STATUS_BYTE_PROOF", json.dumps({"head": head,
-              "tracked": len(index), "raw_blob_sha_verified": len(raw_blobs),
-              "clean_exact_native_checkout_rows": clean_count, "stable_recheck": True,
-              "status_matches_exact": status_matches, "status_present": len(dirty),
-              "content_authoritative": content_authoritative,
-              "missing_expected": sorted(set(expected_status) - set(actual_status)),
-              "pinned_rows": pinned_status_rows}, sort_keys=True), flush=True)
-    # The old explicit diagnostic must still HOLD on missing status.
-    # A content-authoritative result is independent of status presence:
-    # all 20 pinned raw bytes/HEAD/index/attrs/clean hashes and 613 other
-    # exact Git-native representations passed, with stable final rechecks.
-    require(status_matches or (content_authoritative and strict_missing_only),
-            "Tracked status differs from exact twenty intrinsic EOL rows")
+    if not status_matches:
+        print("TRIAL_CHECKOUT_STATUS_DIAGNOSTIC_HOLD", json.dumps({"pinned": len(pinned),
+              "raw_blob_sha_verified": len(raw_blobs), "clean_exact_native_checkout_rows": clean_count,
+              "stable_recheck": True, "missing_expected": sorted(set(expected_status)-set(actual_status))},
+              sort_keys=True), flush=True)
+        raise TrialError("Tracked status differs from exact pinned intrinsic EOL rows")
     print("TRIAL_CHECKOUT_VERIFIED", json.dumps({"head": head, "tracked": len(index),
-          "intrinsic_exact_eol_rows": len(EXACT_DIRTY_EOL), "observed_intrinsic_status_rows": len(dirty),
-          "content_authoritative": content_authoritative, "clean_exact_native_checkout_rows": clean_count,
-          "raw_blob_sha_verified": len(raw_blobs), "all_filters_disabled": True},
-          sort_keys=True), flush=True)
+          "intrinsic_exact_eol_rows": len(pinned), "clean_exact_native_checkout_rows": clean_count,
+          "raw_blob_sha_verified": len(raw_blobs), "all_filters_disabled": True,
+          "privileged_helper_raw_sha_exact": True}, sort_keys=True), flush=True)
     return head, raw_blobs, paths, attrs, settings, eols, dirty
 
 
@@ -1001,9 +1093,8 @@ def copy_tracked_source(checkout, source, verified, deadline):
     return head
 
 
-# Hosted metadata diagnostic run53022385615/job164178494495 observed
-# exactly this CPython cache, one optional top-level file reparse name
-# python3.exe (Archive|ReparsePoint), and 6150 regular files/620 directories.
+# The qualified pinned CPython cache has one optional top-level file reparse
+# name python3.exe (Archive|ReparsePoint), and 6150 regular files/620 directories.
 # The precision suite invokes sys.executable/python.exe, never the alias.
 # No reparse entry is ever opened, dereferenced, copied or traversed.
 PYTHON_RUNTIME_ROOT = Path(r"C:\hostedtoolcache\windows\Python\3.12.10\x64")
@@ -1338,7 +1429,7 @@ def launch(domain, name, password, sid, exe, source, output, coverage, profile, 
         si = StartupInfo()
         si.cb = C.sizeof(si)
         cmd = C.create_unicode_buffer(subprocess.list2cmdline([
-            str(exe), "-I", "-B", "-S", str(source / "scripts" / "ci_windows_standard_trial.py"),
+            str(exe), "-I", "-B", "-S", str(source / CI_HELPER_REL),
             "--child", str(source), str(output), str(coverage),
         ]))
         env = clean_environment(exe, output, profile)
@@ -1499,229 +1590,6 @@ def child(source, output, coverage):
                                          encoding="utf-8")
 
 
-TEST_DIAGNOSTIC_IDS = frozenset((
-    'test_precision_action_source.StoredActionSourceTests.test_backend_resource_and_external_hash_refusal',
-    'test_precision_action_source.StoredActionSourceTests.test_channel_identity_is_bound_beyond_legacy_byte_digest',
-    'test_precision_action_source.StoredActionSourceTests.test_duplicate_json_keys_refused_even_if_hashes_match',
-    'test_precision_action_source.StoredActionSourceTests.test_exact_npy_format_and_member_inventory',
-    'test_precision_action_source.StoredActionSourceTests.test_exact_source_observation',
-    'test_precision_action_source.StoredActionSourceTests.test_legacy_digest_cannot_substitute_for_measured_arrays',
-    'test_precision_action_source.StoredActionSourceTests.test_nonfinite_and_unsafe_times_even_with_recomputed_legacy_digest',
-    'test_precision_action_source.StoredActionSourceTests.test_order_duplicate_channel_wrong_path_and_range',
-    'test_precision_atomic_snapshot.AtomicAclEquivalenceTests.test_only_matching_inherited_ace_control_bookkeeping',
-    'test_precision_atomic_snapshot.AtomicTests.test_actual_default_owner_capture_policy',
-    'test_precision_atomic_snapshot.AtomicTests.test_actual_failure_modes',
-    'test_precision_atomic_snapshot.AtomicTests.test_atomic_preparation_requires_fresh_owned_job',
-    'test_precision_atomic_snapshot.AtomicTests.test_cache',
-    'test_precision_atomic_snapshot.AtomicTests.test_directory_lock_failure_refuses_and_preserves_original',
-    'test_precision_atomic_snapshot.AtomicTests.test_exact_directory_rename_remove_denied',
-    'test_precision_atomic_snapshot.AtomicTests.test_exact_final_hardlink_refused',
-    'test_precision_atomic_snapshot.AtomicTests.test_final_reparse_refused',
-    'test_precision_atomic_snapshot.AtomicTests.test_preexisting_final_and_temp',
-    'test_precision_atomic_snapshot.AtomicTests.test_success',
-    'test_precision_atomic_snapshot.AtomicTests.test_unqueryable_job_capture_refusal',
-    'test_precision_atomic_snapshot.AtomicTests.test_unqueryable_job_cleanup_preserves_scratch',
-    'test_precision_atomic_snapshot.AtomicTests.test_wrong_acl_refused',
-    'test_precision_atomic_snapshot.AtomicTests.test_wrong_single_ace_reports_safe_fields',
-    'test_precision_atomic_snapshot.ReceiptTests.test_independent_receipt_and_invalid_output',
-    'test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output',
-    'test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_same_size_tamper_hardlink_and_intermediate_identity',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_anchor_and_unavailable_backend_refusal',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_bad_resource_inventory_or_bytes_refused',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_edited_asset_identity_refused',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_exact_routes_are_distinct',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_inactive_no_resource_or_runtime_access',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_real_installed_bytes_and_tampered_file',
-    'test_precision_companion_dispatch.PrecisionCompanionDispatchTests.test_unknown_or_wrong_backend_never_consumes_resources',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_backend_allowlist',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_canonical_and_duplicate_json',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_exact_identity_and_immutable_selection',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_invalid_hash_types_and_identifiers',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_numeric_tokens_and_budget',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_portable_resource_names',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_profile_resource_count_and_collision',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_schema_and_fields',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_trust_must_be_external',
-    'test_precision_fixture_registry.FixtureRegistryTests.test_unknown_or_mismatched_identity',
-    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_deleted_added_duplicate_or_invalid_edge',
-    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_index_link_refusals',
-    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_orientation_and_flags_remain_content',
-    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_permutation_with_exact_index_mapping',
-    'test_precision_neutral_edge_rows_v2.EdgeRowsV2Tests.test_ui_selection_attribute_not_semantic_content',
-    'test_precision_output_finalization.OutputFinalizationTests.test_altered',
-    'test_precision_output_finalization.OutputFinalizationTests.test_bad_exit_evidence',
-    'test_precision_output_finalization.OutputFinalizationTests.test_bad_result',
-    'test_precision_output_finalization.OutputFinalizationTests.test_extra',
-    'test_precision_output_finalization.OutputFinalizationTests.test_overrun',
-    'test_precision_output_finalization.OutputFinalizationTests.test_partial',
-    'test_precision_output_finalization.OutputFinalizationTests.test_replacement',
-    'test_precision_output_finalization.OutputFinalizationTests.test_success',
-    'test_precision_output_finalization.OutputFinalizationTests.test_timeout',
-    'test_precision_owned_job_guard.GuardTests.test_final_ownership_and_termination_gates',
-    'test_precision_owned_job_guard.GuardTests.test_wrong_process_and_totals_rejected',
-    'test_precision_owned_scratch.ScratchBindingPolicyTests.test_non_windows_refuses_without_creation',
-    'test_precision_owned_scratch.ScratchBindingPolicyTests.test_verified_bytes_rehashed',
-    'test_precision_owned_scratch.WindowsScratchTests.test_atomic_created_object_verification_failure_cleans_owned',
-    'test_precision_owned_scratch.WindowsScratchTests.test_close_is_idempotent',
-    'test_precision_owned_scratch.WindowsScratchTests.test_exact_binding_layout_live_handles_and_cleanup',
-    'test_precision_owned_scratch.WindowsScratchTests.test_exclusive_create_collision_preserves_existing',
-    'test_precision_owned_scratch.WindowsScratchTests.test_invalid_binding_fails_before_staging_and_is_one_shot',
-    'test_precision_owned_scratch.WindowsScratchTests.test_live_identity_or_security_query_fault_poisoned',
-    'test_precision_owned_scratch.WindowsScratchTests.test_real_owner_dacl_mismatch_refused',
-    'test_precision_owned_scratch.WindowsScratchTests.test_staged_readback_and_live_digest_fault',
-    'test_precision_owned_scratch.WindowsScratchTests.test_synthetic_acl_verifier_mismatch_poisoned',
-    'test_precision_owned_scratch.WindowsScratchTests.test_unbound_lease_and_failed_write_cleanup',
-    'test_precision_owned_scratch.WindowsScratchTests.test_unknown_insert_preserved_and_lease_poisoned',
-    'test_precision_package_io.PackagePolicyTests.test_reject_bad_inventory_before_any_file_access',
-    'test_precision_package_io.PackagePolicyTests.test_reject_bad_package_before_any_file_access',
-    'test_precision_package_io.PackagePolicyTests.test_unsupported_platform_refuses',
-    'test_precision_package_io.PackagePolicyTests.test_unsupported_volume_refuses',
-    'test_precision_package_io.WindowsPackageIOTests.test_actual_ntfs_junctions_refused',
-    'test_precision_package_io.WindowsPackageIOTests.test_actual_publication_race_no_overwrite',
-    'test_precision_package_io.WindowsPackageIOTests.test_alternate_data_streams_refused',
-    'test_precision_package_io.WindowsPackageIOTests.test_bad_directory_syntax',
-    'test_precision_package_io.WindowsPackageIOTests.test_exact_resource_snapshot',
-    'test_precision_package_io.WindowsPackageIOTests.test_hard_link_resource_refused',
-    'test_precision_package_io.WindowsPackageIOTests.test_injected_postrename_failure_cleans_our_file',
-    'test_precision_package_io.WindowsPackageIOTests.test_injected_write_failure_cleans_only_owned_handle',
-    'test_precision_package_io.WindowsPackageIOTests.test_inventory_race_detected_and_outside_content_preserved',
-    'test_precision_package_io.WindowsPackageIOTests.test_locked_ancestors_and_resource_deny_rename_write',
-    'test_precision_package_io.WindowsPackageIOTests.test_multiple_io_chunks_exact',
-    'test_precision_package_io.WindowsPackageIOTests.test_native_handle_errors_fail_closed',
-    'test_precision_package_io.WindowsPackageIOTests.test_native_postrename_path_check_fails_closed',
-    'test_precision_package_io.WindowsPackageIOTests.test_native_short_io_fails_closed',
-    'test_precision_package_io.WindowsPackageIOTests.test_publication_parent_and_temporary_file_cannot_be_swapped',
-    'test_precision_package_io.WindowsPackageIOTests.test_readback_mismatch_refused',
-    'test_precision_package_io.WindowsPackageIOTests.test_reparse_resource_and_parent_rejected',
-    'test_precision_package_io.WindowsPackageIOTests.test_size_digest_missing_and_extra_inventory',
-    'test_precision_package_io.WindowsPackageIOTests.test_success_and_existing_destinations_refused',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_attached_cancellation_stops_suspended_owned_root',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_bad_snapshot_rejected',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_nonzero_refused',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_pipe_overflow_refused',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_scalar_success_exact_snapshot_and_result',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_timeout_refused',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_v1_and_bad_harness_refused_before_spawn',
-    'test_precision_scalar_owned_integration.ScalarOwnedIntegrationTests.test_wrong_raw_refused',
-    'test_precision_scalar_package.ScalarPackageTests.test_actual_atomic_publication_and_independent_reopen',
-    'test_precision_scalar_package.ScalarPackageTests.test_compression_index_and_payload_tamper',
-    'test_precision_scalar_package.ScalarPackageTests.test_deterministic_roundtrip_and_immutable_resources',
-    'test_precision_scalar_package.ScalarPackageTests.test_footer_corrupted_extra_and_noncanonical_metadata',
-    'test_precision_scalar_package.ScalarPackageTests.test_resource_missing_extra_duplicate_wrong_size_or_hash',
-    'test_precision_scalar_package.ScalarPackageTests.test_unknown_backend_and_identity_refusal',
-    'test_precision_scalar_package.ScalarPackageTests.test_unknown_directory_traversal_duplicates_and_symlink_metadata',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_altered_snapshot_request_and_result_refused',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_combined_input_budget_and_snapshot_name_collision',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_exact_dynamic_snapshot_and_static_resources',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_only_scalar_and_exact_fixed_raw_output',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_snapshot_exact_immutable_bytes_and_bounded',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_v1_unchanged_and_cannot_pass_scalar_validation',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_v2_clean_sorted_environment_no_ambient_paths',
-    'test_precision_scalar_worker_contract.ScalarWorkerProtocolTests.test_wrong_observed_raw_and_job_status_fail',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_forward_same_identity_changed_bytes_refused_and_preserved',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_forward_same_name_equal_bytes_replacement_refused_and_preserved',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_normal_read_after_seal_write_delete_denied_and_cleanup',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_open_reader_at_cleanup_refuses_instead_of_path_delete',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_reverse_same_name_equal_bytes_replacement_not_deleted',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_strict_open_fault_keeps_original_bridge_for_cleanup',
-    'test_precision_scratch_read_handoff.ScratchReadHandoffTests.test_synthetic_owned_job_reads_normally_then_empty_before_release',
-    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_exact_reproducible_data_only',
-    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_external_identity_and_backend',
-    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_reject_inventory_manifest_and_runtime_bytes',
-    'test_precision_source_law_data_package.SourceLawDataBundleTests.test_reject_malformed_archive_metadata_and_hidden_data',
-    'test_precision_synthetic_supervisor.SyntheticPolicyTests.test_invalid_policy_and_limits',
-    'test_precision_synthetic_supervisor.SyntheticPolicyTests.test_unsupported_os_refuses_without_launch',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_assignment_failure_terminates_only_owned_suspended_root',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_capture_fault_terminates_owned_job',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_child_spawn_and_breakaway_denied',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_cpu_and_memory_limits',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_final_accounting_overrun_rejects_even_zero_exit',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_invalid_runtime_code_mode_and_scratch_before_spawn',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_limits_output_streams_and_aggregate',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_membership_image_and_wait_faults',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_pipe_failure_statuses',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_native_status_and_job_readback_fail_closed',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_nonzero_exit_not_success',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_prelaunch_and_preresume_cancellation',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_success_exact_streams_and_no_ambient_environment',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_timeout_and_cancel_do_not_kill_unrelated_process',
-    'test_precision_synthetic_supervisor.WindowsSyntheticSupervisorTests.test_unlisted_inheritable_handle_is_not_inherited',
-    'test_precision_system_root.RootCheck.test_actual_native_case_only',
-    'test_precision_system_root.RootCheck.test_changed_path',
-    'test_precision_system_root.RootCheck.test_changed_windir',
-    'test_precision_system_root.RootCheck.test_dot_and_alias_rejected',
-    'test_precision_system_root.RootCheck.test_native_different',
-    'test_precision_system_root.RootCheck.test_other_directory',
-    'test_precision_system_root.RootCheck.test_real_noncanonical_case',
-    'test_precision_system_root.RootCheck.test_samefile_failure',
-    'test_precision_system_root.RootCheck.test_unsafe_lock_refusal',
-    'test_precision_worker_bootstrap.WorkerPure.test_curve_exact_and_refusal',
-    'test_precision_worker_bootstrap.WorkerPure.test_exact_request_result',
-    'test_precision_worker_bootstrap.WorkerPure.test_inert_default_and_anchor',
-    'test_precision_worker_bootstrap.WorkerPure.test_refuse_bad_policy_paths',
-    'test_precision_worker_bootstrap.WorkerPure.test_refuse_noncanonical_or_duplicate_policy',
-    'test_precision_worker_bootstrap.WorkerPure.test_refuse_output_or_snapshot_budget',
-    'test_precision_worker_bootstrap.WorkerPure.test_refuse_request_mutations',
-    'test_precision_worker_bootstrap.WorkerPure.test_refuse_tampered_inputs',
-    'test_precision_worker_contract.WorkerContractTests.test_bounded_resource_inventory',
-    'test_precision_worker_contract.WorkerContractTests.test_exact_result_with_independent_output_bytes',
-    'test_precision_worker_contract.WorkerContractTests.test_exit_evidence_fail_closed',
-    'test_precision_worker_contract.WorkerContractTests.test_fixed_argv_environment_and_protocol',
-    'test_precision_worker_contract.WorkerContractTests.test_no_policy_or_fixture_mismatch',
-    'test_precision_worker_contract.WorkerContractTests.test_output_hash_inventory_and_type_fail_closed',
-    'test_precision_worker_contract.WorkerContractTests.test_path_injection_and_scope',
-    'test_precision_worker_contract.WorkerContractTests.test_policy_and_limits_validation',
-    'test_precision_worker_contract.WorkerContractTests.test_request_rejects_candidate_documents',
-    'test_precision_worker_contract.WorkerContractTests.test_result_cannot_override_protocol',
-    'test_precision_worker_contract.WorkerContractTests.test_runtime_mismatch_and_trust',
-))
-
-TEST_DIAGNOSTIC_PATHS = (
-    'object_core/precision_action_source.py',
-    'object_core/precision_atomic_snapshot_synthetic_supervisor.py',
-    'object_core/precision_avian_edges.py',
-    'object_core/precision_avian_grid_contract.py',
-    'object_core/precision_avian_owned_work.py',
-    'object_core/precision_avian_scene_trust.py',
-    'object_core/precision_companion_dispatch.py',
-    'object_core/precision_fixture_registry.py',
-    'object_core/precision_neutral_edges.py',
-    'object_core/precision_owned_job_guard.py',
-    'object_core/precision_owned_job_win32.py',
-    'object_core/precision_owned_scratch.py',
-    'object_core/precision_owned_scratch_win32.py',
-    'object_core/precision_package_io.py',
-    'object_core/precision_scalar_package.py',
-    'object_core/precision_scalar_synthetic_supervisor.py',
-    'object_core/precision_snapshot_receipt.py',
-    'object_core/precision_source_law_data_package.py',
-    'object_core/precision_synthetic_supervisor.py',
-    'object_core/precision_system_root.py',
-    'object_core/precision_win32_io.py',
-    'object_core/precision_worker_contract.py',
-    'scripts/ci_windows_standard_trial.py',
-    'tests/core/test_precision_action_source.py',
-    'tests/core/test_precision_atomic_snapshot.py',
-    'tests/core/test_precision_avian_owned_work.py',
-    'tests/core/test_precision_companion_dispatch.py',
-    'tests/core/test_precision_fixture_registry.py',
-    'tests/core/test_precision_neutral_edge_rows_v2.py',
-    'tests/core/test_precision_output_finalization.py',
-    'tests/core/test_precision_owned_job_guard.py',
-    'tests/core/test_precision_owned_scratch.py',
-    'tests/core/test_precision_package_io.py',
-    'tests/core/test_precision_scalar_owned_integration.py',
-    'tests/core/test_precision_scalar_package.py',
-    'tests/core/test_precision_scalar_worker_contract.py',
-    'tests/core/test_precision_scratch_read_handoff.py',
-    'tests/core/test_precision_source_law_data_package.py',
-    'tests/core/test_precision_synthetic_supervisor.py',
-    'tests/core/test_precision_system_root.py',
-    'tests/core/test_precision_worker_bootstrap.py',
-    'tests/core/test_precision_worker_contract.py',
-)
-
-
 def exact_avian_lifecycle_positive(lines):
     prefix = ("test_exact_owned_lifecycle_and_mutable_output (test_precision_avian_owned_work."
               "AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output) ... ")
@@ -1736,162 +1604,6 @@ def exact_avian_lifecycle_positive(lines):
     if lines[i] == prefix + "ok":
         return lines.count(owner) == 1
     return lines[i] == prefix + owner and i+1 < len(lines) and lines[i+1] == "ok"
-
-
-def sanitized_junction_fixture_rows(lines):
-    pattern = re.compile(r"PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC "
-        r"fixture=(atomic|package) category=(timeout|exit|oserror) "
-        r"returncode=(None|-?\d{1,10}) timeout_ms=(None|\d{1,5}) winerror=(None|\d{1,5}) "
-        r"stderr_nonempty=(True|False) stderr_truncated=(True|False) "
-        r"access_denied=(True|False) privilege=(True|False) elevation=(True|False) "
-        r"not_found=(True|False) junction=(True|False)")
-    rows = []
-    unknown = 0
-    marker = "PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC "
-    for line in lines:
-        if marker not in line:
-            continue
-        match = pattern.fullmatch(line[line.index(marker):])
-        if not match:
-            unknown += 1
-            continue
-        fixture, category, rc, timeout, winerror, *flags = match.groups()
-        convert = lambda value: None if value == "None" else int(value)
-        rc, timeout, winerror = map(convert, (rc, timeout, winerror))
-        if (rc is not None and not -2**31 <= rc <= 2**32-1
-                or timeout is not None and not 0 <= timeout <= 60000
-                or winerror is not None and not 0 <= winerror <= 65535):
-            unknown += 1
-            continue
-        if len(rows) < 8:
-            rows.append({"fixture": fixture, "category": category, "returncode": rc,
-                         "timeout_ms": timeout, "winerror": winerror,
-                         **dict(zip(("stderr_nonempty", "stderr_truncated", "access_denied",
-                                     "privilege", "elevation", "not_found", "junction"),
-                                    (v == "True" for v in flags)))})
-    return {"rows_capped": rows, "unknown_count": min(unknown, 10000)}
-
-
-def sanitized_suite_outcomes(test_text, skip_exact, overall_ok):
-    # Only fixed known IDs/paths/outcome labels, bounded counts and categories.
-    # Never emit log lines, exception messages, unknown IDs or absolute paths.
-    outcomes = {}
-    owner_rows = []
-    lines = test_text.splitlines()
-    row_pattern = re.compile(r"^(test_[A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\) \.\.\. (.*)$")
-    owner_pattern = re.compile(r"AVIAN_OWNER_DIAGNOSTIC "
-        r"token_owner_eq_user=(True|False) token_elevated=(True|False) "
-        r"actual_eq_user=(True|False) actual_eq_default_owner=(True|False) "
-        r"root_expected_eq_user=(True|False) actual_eq_root_expected=(True|False)")
-    owner_keys = ("token_owner_eq_user", "token_elevated", "actual_eq_user",
-                  "actual_eq_default_owner", "root_expected_eq_user", "actual_eq_root_expected")
-    lifecycle = "test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output"
-    tamper = "test_precision_avian_owned_work.AvianOwnedWorkTests.test_exact_same_size_tamper_hardlink_and_intermediate_identity"
-    skip = "test_precision_worker_bootstrap.WorkerPure.test_curve_exact_and_refusal"
-    fixed_status = {"ok", "FAIL", "ERROR"}
-    unknown_rows = 0
-    for i, line in enumerate(lines):
-        match = row_pattern.fullmatch(line)
-        if match:
-            test, ident, tail = match.groups()
-            if ident not in TEST_DIAGNOSTIC_IDS or ident.rsplit(".", 1)[-1] != test:
-                unknown_rows += 1
-                continue
-            if tail in fixed_status:
-                result = tail
-            elif tail.startswith("skipped "):
-                result = "skipped"
-            elif ident == lifecycle and owner_pattern.fullmatch(tail):
-                observation = owner_pattern.fullmatch(tail)
-                if len(owner_rows) < 4:
-                    owner_rows.append(dict(zip(owner_keys, (v == "True" for v in observation.groups()))))
-                result = lines[i+1] if i+1 < len(lines) and lines[i+1] in fixed_status else "interleaved_unknown"
-            else:
-                result = "interleaved_unknown"
-            entries = outcomes.setdefault(ident, [])
-            if len(entries) < 4:
-                entries.append(result)
-        else:
-            observation = owner_pattern.fullmatch(line)
-            if observation and len(owner_rows) < 4:
-                owner_rows.append(dict(zip(owner_keys, (v == "True" for v in observation.groups()))))
-    def target(ident):
-        values = outcomes.get(ident, [])
-        return {"count_capped": len(values), "outcome": values[0] if len(values) == 1 else "missing_or_ambiguous"}
-    summary = {}
-    failed_summary_seen = False
-    summary_parse_ok = True
-    valid_summary = {"failures", "errors", "skipped", "expected failures", "unexpected successes"}
-    for line in lines:
-        match = re.fullmatch(r"FAILED \(([^\n)]{1,120})\)", line)
-        if match:
-            if failed_summary_seen:
-                summary_parse_ok = False
-                continue
-            failed_summary_seen = True
-            for part in match.group(1).split(", "):
-                pair = re.fullmatch(r"([a-z ]{1,24})=(\d{1,3})", part)
-                if (not pair or pair.group(1) not in valid_summary or pair.group(1) in summary
-                        or int(pair.group(2)) > EXPECTED_TESTS):
-                    summary_parse_ok = False
-                    break
-                summary[pair.group(1)] = int(pair.group(2))
-    failure_pattern = re.compile(r"^(FAIL|ERROR): (test_[A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\)(?: \([^\n]{0,512}\))?$")
-    location_pattern = re.compile(r'^  File "([^"\n]{1,512})", line (\d{1,6}), in [^\n]{1,128}$')
-    exception_kinds = {"AssertionError", "FileSafetyError", "object_core.precision_win32_io.FileSafetyError",
-        "PermissionError", "OSError", "RuntimeError", "ValueError", "TypeError", "FileNotFoundError",
-        "ImportError", "ModuleNotFoundError", "TimeoutError", "subprocess.CalledProcessError",
-        "subprocess.TimeoutExpired", "UnicodeDecodeError", "AttributeError", "KeyError", "IndexError", "ctypes.ArgumentError",
-        "NotImplementedError", "SystemError", "MemoryError"}
-    headers = []
-    unknown_failure_count = 0
-    for i, line in enumerate(lines):
-        if not line.startswith(("FAIL: ", "ERROR: ")):
-            continue
-        match = failure_pattern.fullmatch(line)
-        if not match:
-            unknown_failure_count += 1
-            continue
-        result, test, ident = match.groups()
-        if ident not in TEST_DIAGNOSTIC_IDS or ident.rsplit(".", 1)[-1] != test:
-            unknown_failure_count += 1
-            continue
-        headers.append((i, result, ident))
-    failures = []
-    for i, result, ident in headers[:32]:
-        locations = []
-        categories = []
-        winerrors = []
-        for line in lines[i+1:min(len(lines), i+1001)]:
-            if line.startswith(("=====", "FAIL: ", "ERROR: ", "Ran ")):
-                break
-            match = location_pattern.fullmatch(line)
-            if match:
-                location = match.group(1).replace("\\", "/")
-                allowed = [p for p in TEST_DIAGNOSTIC_PATHS if location == p or location.endswith("/"+p)]
-                number = int(match.group(2))
-                if len(allowed) == 1 and 1 <= number <= 100000 and len(locations) < 16:
-                    locations.append({"path": allowed[0], "line": number})
-            category = line.partition(":")[0]
-            if category in exception_kinds:
-                if category not in categories and len(categories) < 8:
-                    categories.append(category)
-                for code in re.findall(r"\[WinError (\d{1,5})\]", line):
-                    value = int(code)
-                    if 1 <= value <= 65535 and value not in winerrors and len(winerrors) < 8:
-                        winerrors.append(value)
-        failures.append({"test_id": ident, "outcome": result, "locations": locations,
-                         "exception_categories": categories, "winerrors": winerrors})
-    return {"historical_skip_row_exact": bool(skip_exact), "overall_ok_skipped_1": bool(overall_ok),
-            "failed_summary_seen": failed_summary_seen, "failed_summary_parse_ok": summary_parse_ok,
-            "failed_summary": summary if summary_parse_ok else {},
-            "fixed_test_outcomes": {ident: target(ident) for ident in (lifecycle, tamper, skip)},
-            "avian_owner_equality_rows_capped": owner_rows,
-            "junction_fixture_diagnostics": sanitized_junction_fixture_rows(lines),
-            "recognized_test_ids": len(outcomes), "unknown_verbose_rows": min(unknown_rows, 10000),
-            "failure_blocks": failures, "known_failure_block_count": min(len(headers), 10000),
-            "unknown_failure_block_count": min(unknown_failure_count, 10000),
-            "failure_blocks_truncated": len(headers) > 32}
 
 
 def sanitized_evidence(root, root_id, output, output_id, require_complete):
@@ -1933,11 +1645,19 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
     positives = {test: lines.count(test + " (test_precision_avian_owned_work."
                                    "AvianOwnedWorkTests." + test + ") ... ok") == 1 for test in names}
     positives["test_exact_owned_lifecycle_and_mutable_output"] = exact_avian_lifecycle_positive(lines)
+    # Retain bounded result/ownership evidence without raw logs or paths.
+    failure_summary = {}
+    for line in lines:
+        match = re.fullmatch(r"FAILED \(([^\n)]{1,120})\)", line)
+        if match:
+            for part in match.group(1).split(", "):
+                item = re.fullmatch(r"(failures|errors|skipped|expected failures|unexpected successes)=(\d{1,3})", part)
+                if item and int(item.group(2)) <= EXPECTED_TESTS:
+                    failure_summary[item.group(1)] = int(item.group(2))
     print("TRIAL_TEST_EVIDENCE", json.dumps({"counts": counts, "expected_skip_ok": ok and skip_exact,
-                                             "positives": positives, "sha256": hashlib.sha256(data).hexdigest()}))
-    diagnostic = sanitized_suite_outcomes(test_text, skip_exact, ok)
-    print("TRIAL_SUITE_FAILURE_DIAGNOSTIC", json.dumps({"log_sha256": hashlib.sha256(data).hexdigest(),
-          **diagnostic}, sort_keys=True), flush=True)
+          "historical_skip_row_exact": skip_exact, "overall_ok_skipped_1": ok,
+          "positives": positives, "failure_summary": failure_summary,
+          "sha256": hashlib.sha256(data).hexdigest()}, sort_keys=True))
     if require_complete:
         require(counts == [str(EXPECTED_TESTS)] and ok and skip_exact and all(positives.values()),
                 "Exact expected precision suite success not established")
@@ -2112,55 +1832,7 @@ def scratch_dacl_ancestors(runner_temp):
     return tuple(identities)
 
 
-def scratch_dacl_only_trial(runner_temp, deadline, explicit=False):
-    require(os.environ.get("GITHUB_REF") == "refs/pull/452/merge"
-            and os.environ.get("GITHUB_REPOSITORY", "").casefold() == "jhodges0845/asset-assistant"
-            and os.environ.get("GITHUB_HEAD_REF") == "avian-prepared-grid-path-budget-dec31"
-            and os.environ.get("GITHUB_BASE_REF") == "main"
-            and sys.version_info[:3] == (3, 12, 10),
-            "Exact hosted PR452 and CPython diagnostic scope required")
-    phase_check(deadline)
-    parent_sid, _ = identity(current_process())
-    require(parent_sid != well_known_sid(22), "LocalSystem diagnostic parent unsupported")
-    ancestor_ids = scratch_dacl_ancestors(runner_temp)
-    phase_check(deadline)
-    if explicit:
-        root, descriptor_freed = create_exact_protected_scratch(runner_temp, parent_sid, deadline)
-    else:
-        root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
-        descriptor_freed = True
-    root_id = None
-    try:
-        root_id = box_identity(root)
-        require(descriptor_freed, "Cannot free explicit scratch descriptor")
-        require(root.parent == runner_temp and len(str(root)) < 100
-                and scratch_dacl_ancestors(runner_temp) == ancestor_ids
-                and root.resolve(strict=True) == root and box_identity(root) == root_id,
-                "Unsupported diagnostic scratch")
-        require(not any(root.iterdir()), "Diagnostic scratch is not empty")
-        metadata = scratch_dacl_read_only(root, parent_sid, deadline, explicit=explicit)
-        if explicit:
-            require(exact_base_scratch_dacl(metadata), "Created scratch DACL or owner is not exact")
-            print("TRIAL_EXPLICIT_SCRATCH_VERIFIED exact_owner_parent=True "
-                  "exact_protected_system_parent_full=True ambient_principals=False", flush=True)
-    finally:
-        require(root_id is not None and root.parent == runner_temp
-                and scratch_dacl_ancestors(runner_temp) == ancestor_ids
-                and box_identity(root) == root_id and root.resolve(strict=True) == root
-                and not any(root.iterdir()),
-                "Diagnostic scratch cleanup held: identity or emptiness not established")
-        root.rmdir()
-        require(not os.path.lexists(root), "Diagnostic scratch cleanup failed")
-        print("TRIAL_SCRATCH_DACL_CLEANUP exact_scratch_removed=True account_creation_not_attempted=True",
-              flush=True)
-    phase_check(deadline)
-    print("TRIAL_SCRATCH_DACL_ONLY_COMPLETE read_only_acl=True account_creation=False "
-          "runtime_copy=False child_execution=False", flush=True)
-
-
-def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
-           protected_scratch_only=False, checkout_status_only=False,
-           content_preaccount_only=False):
+def parent():
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -2174,15 +1846,6 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
     postcheck_cutoff = min(parent_start + TRIAL_POSTCHECK_CUTOFF_SECONDS, job_start + 520)
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
-    require(sum((checkout_only, preaccount_only, scratch_acl_only, protected_scratch_only,
-                 checkout_status_only, content_preaccount_only)) <= 1, "Unexpected diagnostic modes")
-    if scratch_acl_only or protected_scratch_only:
-        require(checkout.is_absolute() and runner_temp.is_absolute()
-                and runner_temp != checkout and runner_temp not in checkout.parents
-                and checkout not in runner_temp.parents,
-                "Diagnostic scratch overlaps checkout")
-        scratch_dacl_only_trial(runner_temp, preaccount_deadline, explicit=protected_scratch_only)
-        return
     for root_path in (runner_temp, checkout):
         require(root_path.is_absolute() and root_path == root_path.resolve(strict=True),
                 "Runner path is not canonical")
@@ -2190,29 +1853,8 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
             ensure_regular(item, True)
     require(runner_temp != checkout and runner_temp not in checkout.parents,
             "Runner workspace and trial scratch overlap")
-    if checkout_only or preaccount_only or checkout_status_only or content_preaccount_only:
-        verify_trial_checkout(checkout, preaccount_deadline, status_diagnostic=checkout_status_only,
-                              content_authoritative=content_preaccount_only)
-        if content_preaccount_only:
-            preflight_python_projection(preaccount_deadline)
-            print("TRIAL_CONTENT_PREACCOUNT_ONLY_COMPLETE read_only=True account_creation=False "
-                  "runtime_copy=False projected_runtime_execution=False scratch=False", flush=True)
-        elif checkout_status_only:
-            print("TRIAL_CHECKOUT_STATUS_ONLY_COMPLETE read_only=True account_creation=False "
-                  "runtime=False scratch=False", flush=True)
-        elif preaccount_only:
-            preflight_python_projection(preaccount_deadline)
-            print("TRIAL_PREACCOUNT_ONLY_COMPLETE read_only=True account_creation=False "
-                  "runtime_copy=False projected_runtime_execution=False scratch=False", flush=True)
-        else:
-            print("TRIAL_CHECKOUT_ONLY_COMPLETE read_only=True account_creation=False runtime=False scratch=False",
-                  flush=True)
-        return
     # Both immutable pre-account proofs precede any scratch or account creation.
-    # The strict status diagnostic can record same-run exact tracked-byte proof
-    # on a missing-only status subset, but still raises before returning.
-    # Never pass content_authoritative=True on the normal account path.
-    verified_checkout = verify_trial_checkout(checkout, preaccount_deadline, status_diagnostic=True)
+    verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
     verified_runtime = preflight_python_projection(preaccount_deadline)
     parent_sid, _ = identity(current_process())
     require(parent_sid != well_known_sid(22), "LocalSystem logon parent unsupported")
@@ -2342,22 +1984,10 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 5 and sys.argv[1] == "--child":
             child(*(Path(p) for p in sys.argv[2:]))
-        elif sys.argv[1:] == ["--checkout-only"]:
-            parent(checkout_only=True)
-        elif sys.argv[1:] == ["--preaccount-only"]:
-            parent(preaccount_only=True)
-        elif sys.argv[1:] == ["--scratch-acl-only"]:
-            parent(scratch_acl_only=True)
-        elif sys.argv[1:] == ["--protected-scratch-only"]:
-            parent(protected_scratch_only=True)
-        elif sys.argv[1:] == ["--checkout-status-only"]:
-            parent(checkout_status_only=True)
-        elif sys.argv[1:] == ["--content-preaccount-only"]:
-            parent(content_preaccount_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:
-            raise TrialError("Unexpected trial command")
+            raise TrialError("Unexpected precision CI command")
     except TrialError as error:
         print("TRIAL_HELD:", str(error), file=sys.stderr, flush=True)
         raise SystemExit(1)
