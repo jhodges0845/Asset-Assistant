@@ -335,6 +335,16 @@ terminate_process = api(K, "TerminateProcess", [P, W.UINT], BOOL)
 query_image = api(K, "QueryFullProcessImageNameW", [P, DWORD, W.LPWSTR, C.POINTER(DWORD)], BOOL)
 create_file = api(K, "CreateFileW", [W.LPCWSTR, DWORD, DWORD, P, DWORD, DWORD, P], P)
 
+class FindData(C.Structure):
+    _fields_ = [("attributes", DWORD), ("created", W.FILETIME), ("accessed", W.FILETIME),
+                ("written", W.FILETIME), ("size_high", DWORD), ("size_low", DWORD),
+                ("reparse_tag", DWORD), ("reserved", DWORD),
+                ("name", W.WCHAR * 260), ("alternate", W.WCHAR * 14)]
+
+
+find_first_file = api(K, "FindFirstFileW", [W.LPCWSTR, C.POINTER(FindData)], P)
+find_close = api(K, "FindClose", [P], BOOL)
+
 
 def job_accounting(job):
     result = Accounting()
@@ -661,7 +671,7 @@ def co_index_and_head():
         size = int(size_text)
         require(0 <= size <= 16 * 1024 ** 2, "Tracked object size unsupported")
         sizes[name] = size
-    require(index == head and len(index) == 632 and
+    require(index == head and len(index) == 633 and
             sum(sizes.values()) + 100 * len(index) <= 16 * 1024 ** 2,
             "Tracked index/HEAD or exact inventory bound mismatch")
     return index, sizes
@@ -869,7 +879,7 @@ def verify_trial_checkout(checkout_root, deadline):
                       "checkout_bytes": len(represented)}), flush=True)
                 raise TrialError("Clean tracked exact checkout representation mismatch")
             clean_count += 1
-    require(clean_count == 612 and co_index_and_head() == (index, sizes)
+    require(clean_count == 613 and co_index_and_head() == (index, sizes)
             and co_verify_all_worktree_paths(index) == paths
             and co_all_attributes(index) == attrs and co_config_summary() == settings
             and co_eol_rows(index) == eols and co_dirty_rows(index) == dirty
@@ -898,7 +908,8 @@ def copy_tracked_source(checkout, source, verified, deadline):
         dest = source / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         require(not dest.exists(), "Tracked source collision")
-        require(dest.write_bytes(content) == len(content), "Exact raw source write length mismatch")
+        with dest.open("xb") as stream:
+            require(stream.write(content) == len(content), "Exact raw source write length mismatch")
         ensure_regular(dest)
         first = dest.lstat()
         require(dest.resolve(strict=True) == dest and source in dest.parents
@@ -927,18 +938,241 @@ def copy_tracked_source(checkout, source, verified, deadline):
     return head
 
 
-def immutable_copy(source, dest, deadline):
-    # Copy only verified regular leaves; no reparse traversal, byte and wall bound.
-    before = inventory(source, deadline)
-    def bounded_copy(src, dst):
+# Hosted metadata diagnostic run53022385615/job164178494495 observed
+# exactly this CPython cache, one optional top-level file reparse name
+# python3.exe (Archive|ReparsePoint), and 6150 regular files/620 directories.
+# The precision suite invokes sys.executable/python.exe, never the alias.
+# No reparse entry is ever opened, dereferenced, copied or traversed.
+PYTHON_RUNTIME_ROOT = Path(r"C:\hostedtoolcache\windows\Python\3.12.10\x64")
+PYTHON_ALIAS_REL = "python3.exe"
+PYTHON_ALIAS_ATTRS = 1056
+PYTHON_REGULAR_FILES = 6150
+PYTHON_REGULAR_DIRS = 620
+
+
+def runtime_file_signature(st):
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_nlink,
+            st.st_file_attributes, st.st_mode)
+
+
+def runtime_read_regular(path, expected_signature, deadline):
+    phase_check(deadline)
+    ensure_regular(path)
+    before = path.lstat()
+    require(runtime_file_signature(before) == expected_signature
+            and 0 <= before.st_size <= 64 * 1024 ** 2,
+            "Runtime regular source identity/size changed")
+    require(path.resolve(strict=True) == path, "Runtime regular source path changed")
+    with path.open("rb") as stream:
+        require(runtime_file_signature(os.fstat(stream.fileno())) == expected_signature,
+                "Runtime regular source open identity changed")
+        result = stream.read(before.st_size + 1)
+        require(len(result) == before.st_size
+                and runtime_file_signature(os.fstat(stream.fileno())) == expected_signature,
+                "Runtime regular source read identity changed")
+    require(runtime_file_signature(path.lstat()) == expected_signature,
+            "Runtime regular source identity changed after read")
+    phase_check(deadline)
+    return result
+
+
+def alias_metadata(root):
+    # FindFirstFileW on the exact known directory entry returns link metadata
+    # and the native reparse tag, never a target handle/data. Do not lstat,
+    # resolve, open, readlink or query target identity even if tag is accepted.
+    require(C.sizeof(FindData) == 592, "Unsupported native FindFirstFile metadata layout")
+    data = FindData()
+    handle = find_first_file(str(root / PYTHON_ALIAS_REL), C.byref(data))
+    require(handle and handle != P(-1).value, "Expected runtime alias metadata unavailable")
+    try:
+        require(data.name == PYTHON_ALIAS_REL and data.attributes == PYTHON_ALIAS_ATTRS
+                and data.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and not data.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+                and data.reparse_tag == 0xA000000C,  # IO_REPARSE_TAG_SYMLINK
+                "Exact unused file alias metadata or symlink tag differs")
+        # Only cached entry metadata, not accessed time or target identity.
+        return (data.name, data.attributes, data.reparse_tag, data.size_high, data.size_low,
+                data.created.dwHighDateTime, data.created.dwLowDateTime,
+                data.written.dwHighDateTime, data.written.dwLowDateTime)
+    finally:
+        require(find_close(handle), "Cannot close alias metadata enumeration")
+
+
+def runtime_root_identity(root):
+    require(root == PYTHON_RUNTIME_ROOT and root.is_absolute(),
+            "Exact known CPython cache root required")
+    # Check every ancestor before resolve or any descendant read.
+    for part in tuple(reversed(root.parents)) + (root,):
+        ensure_regular(part, True)
+    require(root.resolve(strict=True) == root, "Runtime cache root not canonical")
+    return box_identity(root)
+
+
+def runtime_ancestors(root, path, directories, *, include_leaf=False):
+    # Verify top-down, without resolving a child path before its parents.
+    require(path == root or root in path.parents, "Projected runtime path escaped root")
+    parts = path.relative_to(root).parts
+    current = root
+    items = [root]
+    for part in parts if include_leaf else parts[:-1]:
+        current = current / part
+        items.append(current)
+    for item in items:
+        ensure_regular(item, True)
+        key = item.relative_to(root).as_posix()
+        require(item.resolve(strict=True) == item and key in directories
+                and box_identity(item) == directories[key],
+                "Runtime projected ancestor identity changed")
+
+
+def runtime_projection_inventory(root, deadline):
+    phase_check(deadline)
+    root_id = runtime_root_identity(root)
+    expected_alias = alias_metadata(root)
+    dirs = {".": root_id}
+    files = {}
+    alias_seen = 0
+    total = 0
+    # Explicit one-level scandir with no-follow final metadata, never os.walk
+    # classification (which can consult a symlink target).
+    pending = [root]
+    while pending:
         phase_check(deadline)
-        result = shutil.copy2(src, dst)
-        phase_check(deadline)
-        return result
-    shutil.copytree(source, dest, copy_function=bounded_copy)
-    require(inventory(dest, deadline) == before and inventory(source, deadline) == before,
-            "Tool copy not byte-identical")
+        parent = pending.pop()
+        runtime_ancestors(root, parent, dirs, include_leaf=True)
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                phase_check(deadline)
+                path = Path(entry.path)
+                relative = path.relative_to(root).as_posix()
+                require(root in path.parents and len(Path(relative).parts) <= 24,
+                        "Runtime entry ancestry or depth changed")
+                # Final item metadata only. Never call entry.is_dir() with
+                # default link following or resolve before checking reparse.
+                st = entry.stat(follow_symlinks=False)
+                if st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    require(relative == PYTHON_ALIAS_REL and alias_seen == 0
+                            and st.st_file_attributes == PYTHON_ALIAS_ATTRS
+                            and alias_metadata(root) == expected_alias,
+                            "Unexpected runtime reparse entry")
+                    alias_seen += 1
+                    continue
+                # Windows DirEntry.stat carries classification but zeros
+                # st_dev/st_ino/st_nlink. Obtain actual identity with lstat
+                # only after confirming this is not a reparse entry.
+                actual = path.lstat()
+                require(not actual.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        and actual.st_file_attributes == st.st_file_attributes
+                        and stat.S_IFMT(actual.st_mode) == stat.S_IFMT(st.st_mode)
+                        and actual.st_ino != 0,
+                        "Runtime regular item classification or identity changed")
+                if stat.S_ISDIR(st.st_mode):
+                    ensure_regular(path, True)
+                    require(path.resolve(strict=True) == path and relative not in dirs,
+                            "Runtime directory inventory collision or ancestry")
+                    identity_id = box_identity(path)
+                    require(identity_id == (actual.st_dev, actual.st_ino),
+                            "Runtime directory identity changed after nofollow classification")
+                    dirs[relative] = identity_id
+                    require(len(dirs) - 1 <= PYTHON_REGULAR_DIRS,
+                            "Unexpected runtime directory inventory")
+                    pending.append(path)
+                    continue
+                ensure_regular(path)
+                require(stat.S_ISREG(actual.st_mode) and actual.st_size == st.st_size
+                        and actual.st_nlink == 1 and relative not in files
+                        and relative != PYTHON_ALIAS_REL,
+                        "Unexpected runtime regular identity/length")
+                signature = runtime_file_signature(actual)
+                require(0 <= actual.st_size <= 64 * 1024 ** 2, "Runtime file size cap exceeded")
+                total += actual.st_size
+                require(total <= 512 * 1024 ** 2, "Runtime projection byte cap exceeded")
+                content = runtime_read_regular(path, signature, deadline)
+                files[relative] = (signature, hashlib.sha256(content).hexdigest())
+                require(len(files) <= PYTHON_REGULAR_FILES,
+                        "Unexpected runtime regular file inventory")
+    require(alias_seen == 1 and alias_metadata(root) == expected_alias
+            and runtime_root_identity(root) == root_id and len(dirs) - 1 == PYTHON_REGULAR_DIRS
+            and len(files) == PYTHON_REGULAR_FILES and "python.exe" in files
+            and PYTHON_ALIAS_REL not in files,
+            "Exact observed runtime projection inventory mismatch")
+    phase_check(deadline)
+    return {"root_identity": root_id, "alias_metadata": expected_alias,
+            "directories": dirs, "files": files, "total_bytes": total}
+
+
+def preflight_python_projection(deadline):
+    require(sys.version_info[:3] == (3, 12, 10)
+            and Path(sys.executable) == PYTHON_RUNTIME_ROOT / "python.exe"
+            and Path(sys.prefix) == PYTHON_RUNTIME_ROOT
+            and Path(sys.base_prefix) == PYTHON_RUNTIME_ROOT
+            and Path(os.environ["RUNNER_TOOL_CACHE"]) == PYTHON_RUNTIME_ROOT.parents[2]
+            and Path(os.environ["pythonLocation"]) == PYTHON_RUNTIME_ROOT,
+            "Exact observed CPython3.12.10/x64 runtime identity required")
+    before = runtime_projection_inventory(PYTHON_RUNTIME_ROOT, deadline)
+    phase_check(deadline)
+    print("TRIAL_RUNTIME_PREFLIGHT", json.dumps({
+          "runtime": "Python/3.12.10/x64", "regular_files": len(before["files"]),
+          "regular_directories": len(before["directories"])-1,
+          "metadata_only_alias": PYTHON_ALIAS_REL, "alias_attributes": PYTHON_ALIAS_ATTRS,
+          "alias_dereferenced": False, "total_regular_bytes": before["total_bytes"]},
+          sort_keys=True), flush=True)
     return before
+
+
+def copy_python_projection(source, dest, before, deadline):
+    phase_check(deadline)
+    require(source == PYTHON_RUNTIME_ROOT and Path(sys.executable) == source / "python.exe"
+            and runtime_root_identity(source) == before["root_identity"]
+            and alias_metadata(source) == before["alias_metadata"],
+            "Runtime projection source identity changed before copy")
+    # Copy only the exact regular manifest names into new ACL-scoped scratch.
+    # No directory copy/symlink following or generalized exclusion.
+    dest.mkdir()
+    dest_id = box_identity(dest)
+    for relative in sorted(before["directories"], key=lambda name: (len(Path(name).parts), name)):
+        if relative == ".":
+            continue
+        phase_check(deadline)
+        original = source / relative
+        target = dest / relative
+        runtime_ancestors(source, original, before["directories"], include_leaf=True)
+        require(dest in target.parents and not os.path.lexists(target),
+                "Runtime projected directory identity changed")
+        target.mkdir()
+    for relative, (signature, expected_sha) in before["files"].items():
+        phase_check(deadline)
+        original, target = source / relative, dest / relative
+        require(relative != PYTHON_ALIAS_REL and source in original.parents
+                and dest in target.parents and not os.path.lexists(target),
+                "Unexpected runtime projected file path")
+        runtime_ancestors(source, original, before["directories"])
+        content = runtime_read_regular(original, signature, deadline)
+        require(hashlib.sha256(content).hexdigest() == expected_sha,
+                "Exact runtime projected source SHA mismatch")
+        with target.open("xb") as stream:
+            require(stream.write(content) == len(content),
+                    "Exact runtime projected write length mismatch")
+        ensure_regular(target)
+        st = target.lstat()
+        require(target.resolve(strict=True) == target and st.st_nlink == 1
+                and st.st_size == len(content), "Runtime projected destination identity/length mismatch")
+        readback = runtime_read_regular(target, runtime_file_signature(st), deadline)
+        require(readback == content and hashlib.sha256(readback).hexdigest() == expected_sha,
+                "Runtime projected destination exact byte/SHA readback mismatch")
+    require(runtime_projection_inventory(source, deadline) == before,
+            "Runtime source projection or alias metadata changed after copy")
+    expected = {"files": {name: sha for name, (_, sha) in before["files"].items()},
+                "directories": sorted(before["directories"])}
+    require(box_identity(dest) == dest_id and not os.path.lexists(dest / PYTHON_ALIAS_REL)
+            and inventory(dest, deadline) == expected,
+            "Runtime projection copy differs or contains alias")
+    phase_check(deadline)
+    print("TRIAL_RUNTIME_PROJECTION_VERIFIED", json.dumps({
+          "regular_files": len(expected["files"]), "regular_directories": len(expected["directories"])-1,
+          "alias_in_destination": False, "alias_dereferenced": False,
+          "raw_bytes_readback_exact": True, "source_inventory_unchanged": True},
+          sort_keys=True), flush=True)
 
 
 def clean_environment(exe, output, profile):
@@ -1225,6 +1459,7 @@ def parent():
         source, tools, coverage, output = (root / n for n in ("src", "python", "coverage", "result"))
         require(root.parent == runner_temp and len(str(root)) < 100, "Unsupported trial scratch")
         verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
+        verified_runtime = preflight_python_projection(preaccount_deadline)
         domain = os.environ["COMPUTERNAME"]
         name = "aa_ci_" + secrets.token_hex(5)
         profile_key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
@@ -1257,8 +1492,8 @@ def parent():
         acl(root, parent_sid, sid, output, pip_cutoff)
         head = copy_tracked_source(checkout, source, verified_checkout,
                                    min(time.monotonic() + TRIAL_POSTCOPY_SECONDS, pip_cutoff))
-        # Copy exact setup-python runtime rather than changing its ACL.
-        immutable_copy(Path(sys.executable).parent, tools, pip_cutoff)
+        # Construct the exact observed regular runtime projection, never the unused alias.
+        copy_python_projection(Path(sys.executable).parent, tools, verified_runtime, pip_cutoff)
         phase_check(pip_cutoff, "Tool preparation exceeded pre-pip wall reserve")
         coverage.mkdir()
         checked_command([sys.executable, "-I", "-B", "-m", "pip", "--disable-pip-version-check",
