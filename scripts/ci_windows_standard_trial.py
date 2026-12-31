@@ -1123,7 +1123,9 @@ def preflight_python_projection(deadline):
           "runtime": "Python/3.12.10/x64", "regular_files": len(before["files"]),
           "regular_directories": len(before["directories"])-1,
           "metadata_only_alias": PYTHON_ALIAS_REL, "alias_attributes": PYTHON_ALIAS_ATTRS,
-          "alias_dereferenced": False, "total_regular_bytes": before["total_bytes"]},
+          "alias_tag": format(before["alias_metadata"][2], "#010x"),
+          "regular_files_single_link": True, "alias_dereferenced": False,
+          "total_regular_bytes": before["total_bytes"]},
           sort_keys=True), flush=True)
     return before
 
@@ -1435,7 +1437,7 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
                     "Exact per-module coverage gate not observed")
 
 
-def parent(checkout_only=False):
+def parent(checkout_only=False, preaccount_only=False):
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -1456,10 +1458,16 @@ def parent(checkout_only=False):
             ensure_regular(item, True)
     require(runner_temp != checkout and runner_temp not in checkout.parents,
             "Runner workspace and trial scratch overlap")
-    if checkout_only:
+    if checkout_only or preaccount_only:
+        require(not (checkout_only and preaccount_only), "Unexpected diagnostic modes")
         verify_trial_checkout(checkout, preaccount_deadline)
-        print("TRIAL_CHECKOUT_ONLY_COMPLETE read_only=True account_creation=False runtime=False scratch=False",
-              flush=True)
+        if preaccount_only:
+            preflight_python_projection(preaccount_deadline)
+            print("TRIAL_PREACCOUNT_ONLY_COMPLETE read_only=True account_creation=False "
+                  "runtime_copy=False projected_runtime_execution=False scratch=False", flush=True)
+        else:
+            print("TRIAL_CHECKOUT_ONLY_COMPLETE read_only=True account_creation=False runtime=False scratch=False",
+                  flush=True)
         return
     root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
     root_identity = sid = expected_profile = pw = None
@@ -1580,6 +1588,8 @@ if __name__ == "__main__":
             child(*(Path(p) for p in sys.argv[2:]))
         elif sys.argv[1:] == ["--checkout-only"]:
             parent(checkout_only=True)
+        elif sys.argv[1:] == ["--preaccount-only"]:
+            parent(preaccount_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:
