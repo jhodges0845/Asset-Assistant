@@ -20,6 +20,72 @@ def owned_test_temp():
             raise RuntimeError("Unexpected test workspace")
         yield path
 
+def owner_equality_diagnostic(owned,handle):
+    """Only sanitized equality booleans for the actual retained child handle."""
+    import ctypes
+    from object_core.precision_owned_scratch_win32 import _HANDLE,_DWORD,_BOOL,_PTR
+    from object_core.precision_win32_io import _Api
+    advapi=ctypes.WinDLL("advapi32",use_last_error=True)
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    def bind(dll,name,args,result):
+        f=getattr(dll,name);f.argtypes=args;f.restype=result
+        return f
+    current=bind(kernel,"GetCurrentProcess",[],_HANDLE)
+    close=bind(kernel,"CloseHandle",[_HANDLE],_BOOL)
+    open_token=bind(advapi,"OpenProcessToken",[_HANDLE,_DWORD,ctypes.POINTER(_HANDLE)],_BOOL)
+    token_info=bind(advapi,"GetTokenInformation",[_HANDLE,ctypes.c_int,_PTR,_DWORD,ctypes.POINTER(_DWORD)],_BOOL)
+    token=_HANDLE()
+    _Api.check(open_token(current(),0x8,ctypes.byref(token)),"Read diagnostic token")
+    try:
+        def info(kind):
+            needed=_DWORD()
+            ok=token_info(token,kind,None,0,ctypes.byref(needed))
+            if ok or ctypes.get_last_error()!=122 or not 0<needed.value<=65536:
+                raise RuntimeError("Cannot size diagnostic token field")
+            buffer=ctypes.create_string_buffer(needed.value)
+            _Api.check(token_info(token,kind,buffer,len(buffer),ctypes.byref(needed)),"Read diagnostic token field")
+            return buffer
+        user_buf,owner_buf,elevation_buf=info(1),info(4),info(20)
+        user=_PTR.from_buffer(user_buf);default_owner=_PTR.from_buffer(owner_buf)
+        elevated=bool(_DWORD.from_buffer(elevation_buf).value)
+        sd=_PTR()
+        if owned.acl.get_security(handle,1,1,None,None,None,None,ctypes.byref(sd))!=0 or not sd.value:
+            raise RuntimeError("Cannot read diagnostic child owner")
+        try:
+            actual,expected,defaulted=_PTR(),_PTR(),_BOOL()
+            for descriptor,value in ((sd,actual),(owned.acl.descriptor,expected)):
+                _Api.check(owned.acl.get_owner(descriptor,ctypes.byref(value),ctypes.byref(defaulted)),"Read diagnostic owner")
+            sids=(user,default_owner,actual,expected)
+            if not all(s.value and owned.acl.valid_sid(s) for s in sids):
+                raise RuntimeError("Invalid diagnostic owner SID")
+            eq=lambda a,b:bool(owned.acl.equal_sid(a,b))
+            print("AVIAN_OWNER_DIAGNOSTIC "
+                f"token_owner_eq_user={eq(default_owner,user)} "
+                f"token_elevated={elevated} "
+                f"actual_eq_user={eq(actual,user)} "
+                f"actual_eq_default_owner={eq(actual,default_owner)} "
+                f"root_expected_eq_user={eq(expected,user)} "
+                f"actual_eq_root_expected={eq(actual,expected)}",flush=True)
+        finally:owned.acl.release(sd)
+    finally:_Api.check(close(token),"Close diagnostic token")
+
+@contextmanager
+def diagnose_first_owned_child(owned):
+    # Read only the already retained, exact child handle immediately before
+    # the unmodified production ownership/ACL check; never accept a mismatch.
+    original=owned._acl_inherited
+    observed=False
+    def checked(handle,directory):
+        nonlocal observed
+        if not observed:
+            observed=True
+            try:owner_equality_diagnostic(owned,handle)
+            finally:original(handle,directory)
+        else:original(handle,directory)
+    owned._acl_inherited=checked
+    try:yield
+    finally:del owned._acl_inherited
+
 @unittest.skipUnless(os.name=="nt","Avian owned work requires Windows NTFS")
 class AvianOwnedWorkTests(unittest.TestCase):
     def test_exact_owned_lifecycle_and_mutable_output(self):
@@ -30,7 +96,8 @@ class AvianOwnedWorkTests(unittest.TestCase):
         with owned_test_temp() as temp,ExitStack() as stack,open_owned_scratch(temp) as lease:
             work=lease._child("work",True,acl=_PrivateAcl(stack,layout="atomic_directory"))
             owned=AvianOwnedWork(lease,work,("inputs","outputs"),("inputs/one","outputs/result","outputs/empty"))
-            owned.mkdir("inputs");owned.mkdir("outputs")
+            with diagnose_first_owned_child(owned):owned.mkdir("inputs")
+            owned.mkdir("outputs")
             with self.assertRaises(FileSafetyError):owned.mkdir("unexpected")
             with self.assertRaises(FileSafetyError):owned.write("inputs/one","not bytes")
             owned.write("inputs/one",b"exact input")
