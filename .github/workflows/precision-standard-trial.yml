@@ -1,4 +1,4 @@
-name: Windows standard-user precision trial (non-required)
+name: Windows exact checkout status byte diagnostic (non-required)
 on:
   pull_request:
     branches: [main]
@@ -10,7 +10,7 @@ concurrency:
 jobs:
   trial:
     if: github.event_name == 'pull_request' && github.event.pull_request.number == 452 && github.event.pull_request.head.ref == 'avian-prepared-grid-path-budget-dec31' && github.event.pull_request.head.repo.full_name == github.repository && github.ref == 'refs/pull/452/merge'
-    name: Precision package I/O standard-user trial (non-required)
+    name: Exact checkout status byte diagnostic (non-required)
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -28,6 +28,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run natural standard-account trial
+      - name: Read-only exact checkout status and byte proof (no account)
         shell: powershell
-        run: python -I -B scripts/ci_windows_standard_trial.py
+        run: python -I -B scripts/ci_windows_standard_trial.py --checkout-status-only
