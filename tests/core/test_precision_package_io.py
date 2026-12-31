@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic-only tests; real Windows filesystem adversarial operations."""
 from dataclasses import FrozenInstanceError, replace
+import ctypes
 import hashlib
 import json
 import os
 import stat
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,74 @@ from object_core.precision_package_io import (
     FileSafetyError, publish_package, verify_installed_resources,
 )
 from object_core.precision_win32_io import _Api, _INVALID_HANDLE
+
+
+def _junction_path_unambiguous(path):
+    # A genuine local absolute Windows path, not a device/UNC/ADS path.
+    drive = path.drive
+    return (path.is_absolute() and len(drive) == 2 and drive[0] in
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" and drive[1] == ":"
+            and path.anchor == drive+"\\" and len(str(path)) <= 1024
+            and len(path.parts) >= 2
+            and not any(not ch.isprintable() or ch in "\"'<>|*?" for ch in str(path))
+            and all(part not in ("", ".", "..") and part.rstrip(" .") == part
+                    and ":" not in part and not PureWindowsPath(part).is_reserved()
+                    for part in path.parts[1:]))
+
+
+def _junction_cmd_safe(path):
+    # cmd.exe receives only literal arguments. Metacharacters use the prior
+    # environment-safe PowerShell route, never shell interpolation.
+    return _junction_path_unambiguous(path) and not any(
+        ch in "%!^&|<>()" for ch in str(path))
+
+
+def _ordinary_junction_dir_identity(path):
+    if not _junction_path_unambiguous(path):
+        raise RuntimeError("Ambiguous test junction directory")
+    for item in tuple(reversed(path.parents)) + (path,):
+        info = item.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or
+                info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not info.st_ino or item.resolve(strict=True) != item):
+            raise RuntimeError("Unexpected test junction directory identity")
+    return info.st_dev, info.st_ino
+
+
+def _test_junction_identities(path, target):
+    if not _junction_path_unambiguous(path) or not _junction_path_unambiguous(target):
+        raise RuntimeError("Ambiguous owned test junction path")
+    return (_ordinary_junction_dir_identity(path.parent),
+            _ordinary_junction_dir_identity(target.parent),
+            _ordinary_junction_dir_identity(target))
+
+
+def _test_junction_launch_args(path, target, powershell_args):
+    identities = _test_junction_identities(path, target)
+    if os.path.lexists(path):
+        raise RuntimeError("Test junction path is already present")
+    if not (_junction_cmd_safe(path) and _junction_cmd_safe(target)):
+        return powershell_args, identities
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    _ordinary_junction_dir_identity(system32)
+    # Independently bind the executable parent to the OS's native system directory.
+    get_system_directory = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemDirectoryW
+    get_system_directory.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+    get_system_directory.restype = ctypes.c_uint
+    native = ctypes.create_unicode_buffer(32768)
+    length = get_system_directory(native, len(native))
+    if not 0 < length < len(native) or Path(native.value) != system32:
+        raise RuntimeError("Unexpected native system command interpreter directory")
+    cmd = system32 / "cmd.exe"
+    info = cmd.lstat()
+    if (not stat.S_ISREG(info.st_mode) or
+            info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not info.st_ino or cmd.resolve(strict=True) != cmd):
+        raise RuntimeError("Unexpected system command interpreter identity")
+    # /d disables AutoRun and /v:off disables delayed expansion; no shell=True,
+    # no arbitrary command string, no rights/privilege changes.
+    return [str(cmd), "/d", "/v:off", "/c", "mklink", "/J", str(path), str(target)], identities
+
 
 
 def digest(data):
@@ -286,14 +355,13 @@ class WindowsPackageIOTests(unittest.TestCase):
         # Register even before creation: a process timeout after creating the
         # junction still invokes the exact owned-junction cleanup.
         self.addCleanup(remove_owned_junction)
+        command, identities = _test_junction_launch_args(path, target,
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+             "-Path $env:PRECISION_TEST_JUNCTION "
+             "-Target $env:PRECISION_TEST_TARGET | Out-Null"])
         try:
-            subprocess.run(
-                [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                 "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
-                 "-Path $env:PRECISION_TEST_JUNCTION "
-                 "-Target $env:PRECISION_TEST_TARGET | Out-Null"],
-                env=env, check=True, timeout=15, capture_output=True,
-            )
+            subprocess.run(command, env=env, check=True, timeout=15, capture_output=True)
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
             category = ("timeout" if isinstance(exc, subprocess.TimeoutExpired) else
                         "exit" if isinstance(exc, subprocess.CalledProcessError) else "oserror")
@@ -324,6 +392,7 @@ class WindowsPackageIOTests(unittest.TestCase):
         info = os.lstat(path)
         self.assertTrue(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
         self.assertEqual(info.st_reparse_tag, stat.IO_REPARSE_TAG_MOUNT_POINT)
+        self.assertEqual(_test_junction_identities(path, target), identities)
         self.assertEqual(path.resolve(), target.resolve())
         return remove_owned_junction
 

@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -14,6 +14,74 @@ from object_core.precision_owned_scratch import OwnedScratch, open_owned_scratch
 from object_core.precision_atomic_snapshot_synthetic_supervisor import run_synthetic_atomic_snapshot_capture
 from object_core.precision_owned_job_win32 import _Win32, OwnedProcessError
 from object_core.precision_win32_io import FileSafetyError
+
+
+def _junction_path_unambiguous(path):
+    # A genuine local absolute Windows path, not a device/UNC/ADS path.
+    drive = path.drive
+    return (path.is_absolute() and len(drive) == 2 and drive[0] in
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" and drive[1] == ":"
+            and path.anchor == drive+"\\" and len(str(path)) <= 1024
+            and len(path.parts) >= 2
+            and not any(not ch.isprintable() or ch in "\"'<>|*?" for ch in str(path))
+            and all(part not in ("", ".", "..") and part.rstrip(" .") == part
+                    and ":" not in part and not PureWindowsPath(part).is_reserved()
+                    for part in path.parts[1:]))
+
+
+def _junction_cmd_safe(path):
+    # cmd.exe receives only literal arguments. Metacharacters use the prior
+    # environment-safe PowerShell route, never shell interpolation.
+    return _junction_path_unambiguous(path) and not any(
+        ch in "%!^&|<>()" for ch in str(path))
+
+
+def _ordinary_junction_dir_identity(path):
+    if not _junction_path_unambiguous(path):
+        raise RuntimeError("Ambiguous test junction directory")
+    for item in tuple(reversed(path.parents)) + (path,):
+        info = item.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or
+                info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not info.st_ino or item.resolve(strict=True) != item):
+            raise RuntimeError("Unexpected test junction directory identity")
+    return info.st_dev, info.st_ino
+
+
+def _test_junction_identities(path, target):
+    if not _junction_path_unambiguous(path) or not _junction_path_unambiguous(target):
+        raise RuntimeError("Ambiguous owned test junction path")
+    return (_ordinary_junction_dir_identity(path.parent),
+            _ordinary_junction_dir_identity(target.parent),
+            _ordinary_junction_dir_identity(target))
+
+
+def _test_junction_launch_args(path, target, powershell_args):
+    identities = _test_junction_identities(path, target)
+    if os.path.lexists(path):
+        raise RuntimeError("Test junction path is already present")
+    if not (_junction_cmd_safe(path) and _junction_cmd_safe(target)):
+        return powershell_args, identities
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    _ordinary_junction_dir_identity(system32)
+    # Independently bind the executable parent to the OS's native system directory.
+    get_system_directory = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemDirectoryW
+    get_system_directory.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+    get_system_directory.restype = ctypes.c_uint
+    native = ctypes.create_unicode_buffer(32768)
+    length = get_system_directory(native, len(native))
+    if not 0 < length < len(native) or Path(native.value) != system32:
+        raise RuntimeError("Unexpected native system command interpreter directory")
+    cmd = system32 / "cmd.exe"
+    info = cmd.lstat()
+    if (not stat.S_ISREG(info.st_mode) or
+            info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not info.st_ino or cmd.resolve(strict=True) != cmd):
+        raise RuntimeError("Unexpected system command interpreter identity")
+    # /d disables AutoRun and /v:off disables delayed expansion; no shell=True,
+    # no arbitrary command string, no rights/privilege changes.
+    return [str(cmd), "/d", "/v:off", "/c", "mklink", "/J", str(path), str(target)], identities
+
 
 BASE=None
 SCRIPT=Path(__file__).with_name("precision_atomic_snapshot_synthetic_fixture.py").resolve()
@@ -148,8 +216,12 @@ class AtomicTests(unittest.TestCase):
             (external/"sentinel").write_bytes(b"unrelated")
             ps=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
             env=dict(os.environ,AA_ATOMIC_TEST_JUNCTION=str(target),AA_ATOMIC_TEST_TARGET=str(external))
+            if target.parent != lease.root/"snapshot-output" or external.parent != BASE:
+                raise RuntimeError("Not exact owned atomic test junction paths")
+            command, identities = _test_junction_launch_args(target, external,
+                [str(ps),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:AA_ATOMIC_TEST_JUNCTION -Target $env:AA_ATOMIC_TEST_TARGET | Out-Null"])
             try:
-                subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:AA_ATOMIC_TEST_JUNCTION -Target $env:AA_ATOMIC_TEST_TARGET | Out-Null"],check=True,timeout=15,env=env,capture_output=True,creationflags=0x08000000)
+                subprocess.run(command,check=True,timeout=15,env=env,capture_output=True,creationflags=0x08000000)
             except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
                 category = ("timeout" if isinstance(exc, subprocess.TimeoutExpired) else
                             "exit" if isinstance(exc, subprocess.CalledProcessError) else "oserror")
@@ -177,7 +249,11 @@ class AtomicTests(unittest.TestCase):
                       f"access_denied={access_denied} privilege={privilege} elevation={elevation} "
                       f"not_found={not_found} junction={junction}", flush=True)
                 raise
-            self.assertTrue(os.lstat(target).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            info = os.lstat(target)
+            self.assertTrue(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            self.assertEqual(info.st_reparse_tag, stat.IO_REPARSE_TAG_MOUNT_POINT)
+            self.assertEqual(_test_junction_identities(target, external), identities)
+            self.assertEqual(target.resolve(strict=True), external.resolve(strict=True))
             return ORIGINAL(lease,*args)
         result,audit,root,error=self.run_mode("success",inject)
         self.assertIsNone(result)
