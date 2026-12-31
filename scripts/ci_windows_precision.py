@@ -671,14 +671,27 @@ def co_safe_git_environment():
     require(not any(key.upper().startswith("GIT_") and key.upper() not in
                  ("GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT") for key in os.environ),
          "Unexpected Git environment override")
-    exe_name = shutil.which("git")
-    require(exe_name is not None, "Installed Git executable unavailable")
+    # Bind only the exact hosted native Program Files Git command application
+    # independently established by the workflow, never another PATH entry.
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                        r"SOFTWARE\Microsoft\Windows\CurrentVersion", 0,
+                        winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+        program_files, value_type = winreg.QueryValueEx(key, "ProgramFilesDir")
+    require(value_type == winreg.REG_SZ
+         and program_files == r"C:\Program Files"
+         and os.environ.get("ProgramFiles") == program_files,
+         "Unqualified native Program Files root")
+    exe_name = os.environ.get("AA_CI_GIT_EXE")
+    expected = str(Path(program_files) / "Git" / "cmd" / "git.exe")
+    require(exe_name == expected, "Missing exact workflow-bound Git executable")
     exe = Path(exe_name)
-    require(exe.is_absolute() and exe.resolve(strict=True) == exe and CHECKOUT_ROOT not in exe.parents,
+    require(exe.is_absolute() and CHECKOUT_ROOT not in exe.parents,
          "Installed Git executable identity unsupported")
-    for parent in exe.parents:
+    for parent in reversed(exe.parents):
         co_safe_stat(parent, True)
-    co_safe_stat(exe)
+    info = co_safe_stat(exe)
+    require(info.st_size > 0 and exe.resolve(strict=True) == exe,
+         "Installed Git executable identity unsupported")
     keys = ("SystemRoot", "WINDIR", "SYSTEMDRIVE", "ComSpec", "USERPROFILE",
             "HOME", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA",
             "PATHEXT")
