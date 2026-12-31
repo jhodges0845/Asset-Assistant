@@ -1810,7 +1810,10 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
                   flush=True)
         return
     # Both immutable pre-account proofs precede any scratch or account creation.
-    verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
+    # The strict status diagnostic can record same-run exact tracked-byte proof
+    # on a missing-only status subset, but still raises before returning.
+    # Never pass content_authoritative=True on the normal account path.
+    verified_checkout = verify_trial_checkout(checkout, preaccount_deadline, status_diagnostic=True)
     verified_runtime = preflight_python_projection(preaccount_deadline)
     parent_sid, _ = identity(current_process())
     require(parent_sid != well_known_sid(22), "LocalSystem logon parent unsupported")
