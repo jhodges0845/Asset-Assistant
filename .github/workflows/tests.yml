@@ -154,68 +154,89 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12.10"
-      - name: Verify raw helper provenance and require isolated standard-user precision suite
+      - name: Diagnose path shape before privileged helper (nonqualifying HOLD)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:AA_CI_CONTEXT_MODE -cnotin @('same_repo_pr','same_repo_branch_push','same_repo_release_tag','same_repo_tests_dispatch','same_repo_release_dispatch')) {
             throw 'Missing same-repository context proof'
           }
-          function Assert-OrdinaryFile([string]$value) {
-            if (-not [IO.Path]::IsPathRooted($value) -or [IO.Path]::GetFullPath($value) -ne $value) {
-              throw 'Unexpected executable or helper path'
+          function Write-PathShape([string]$label, [object]$value) {
+            if ($label -cnotmatch '^(workspace|helper|git_default_source|git_all_source|git_default_[1-8]|git_all_[1-8]|python_location|python)$') {
+              throw 'Unexpected diagnostic label'
             }
-            $root = [IO.Path]::GetPathRoot($value)
-            $item = Get-Item -LiteralPath $root -Force
-            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-              throw 'Unexpected executable or helper ancestry'
-            }
-            $parts = $value.Substring($root.Length).Split('\')
-            $current = $root
-            for ($i = 0; $i -lt $parts.Length; $i++) {
-              $current = Join-Path $current $parts[$i]
-              $item = Get-Item -LiteralPath $current -Force
-              if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                  ($item.PSIsContainer -ne ($i -lt $parts.Length - 1))) {
-                throw 'Unexpected executable or helper ancestry'
+            $items = @()
+            if ($null -ne $value) { $items = @($value) }
+            $kind = if ($null -eq $value) {'null'} elseif ($value -is [string]) {'string'} elseif ($value -is [array]) {'array'} else {'other'}
+            $scalar = $kind -ceq 'string'
+            $lengthOk = $false
+            $drive = $false
+            $oneColon = $false
+            $control = $false
+            $quote = $false
+            $rooted = $false
+            $fullOk = $false
+            $fullExact = $false
+            $exception = 'none'
+            $knownCmd = $false
+            $knownBin = $false
+            if ($scalar) {
+              $lengthOk = $value.Length -gt 0 -and $value.Length -le 1024
+              if ($lengthOk) {
+                $drive = $value -cmatch '^[A-Za-z]:[\\/]'
+                $oneColon = [regex]::Matches($value, ':').Count -eq 1
+                $control = $value -cmatch '[\x00-\x1f\x7f]'
+                $quote = $value.Contains('"') -or $value.Contains("'")
+                try {
+                  $rooted = [IO.Path]::IsPathRooted($value)
+                  $full = [IO.Path]::GetFullPath($value)
+                  $fullOk = $true
+                  $fullExact = $full -eq $value
+                } catch {
+                  $inner = $_.Exception.InnerException
+                  $typeName = if ($inner) {$inner.GetType().Name} else {$_.Exception.GetType().Name}
+                  $exception = if ($typeName -cin @('NotSupportedException','ArgumentException','PathTooLongException','SecurityException','IOException')) {$typeName} else {'other'}
+                }
+                if ($env:ProgramFiles) {
+                  try {
+                    $knownCmd = $value -eq (Join-Path $env:ProgramFiles 'Git\cmd\git.exe')
+                    $knownBin = $value -eq (Join-Path $env:ProgramFiles 'Git\bin\git.exe')
+                  } catch {}
+                }
               }
             }
-            return $item
+            Write-Output ('PATH_SHAPE_DIAGNOSTIC ' + ([ordered]@{
+              label=$label; type=$kind; count_capped=[Math]::Min($items.Count,8); count_truncated=($items.Count -gt 8)
+              scalar_string=$scalar; length_bounded=$lengthOk; local_drive=$drive; one_colon=$oneColon
+              control=$control; quote=$quote; rooted=$rooted; fullpath_ok=$fullOk; fullpath_exact=$fullExact
+              exception=$exception; known_program_files_git_cmd=$knownCmd; known_program_files_git_bin=$knownBin
+            } | ConvertTo-Json -Compress))
           }
-          $workspace = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
-          $helper = Join-Path $workspace 'scripts\ci_windows_precision.py'
-          $helperInfo = Assert-OrdinaryFile $helper
-          if ($helperInfo.Length -le 0 -or $helperInfo.Length -gt 262144) { throw 'Unsupported helper size' }
-          $git = (Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
-          $null = Assert-OrdinaryFile $git
-          if ($git.StartsWith($workspace.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Repository-local Git executable unsupported'
+          $workspace = $env:GITHUB_WORKSPACE
+          Write-PathShape 'workspace' $workspace
+          $helper = $null
+          try { $helper = Join-Path $workspace 'scripts\ci_windows_precision.py' } catch {}
+          Write-PathShape 'helper' $helper
+          $rawDefault = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+          $rawAll = Get-Command git.exe -CommandType Application -All -ErrorAction SilentlyContinue
+          $default = @($rawDefault)
+          $all = @($rawAll)
+          # Preserve the exact original unwrapped property shape.
+          $defaultSource = $rawDefault.Source
+          $allSource = $rawAll.Source
+          Write-PathShape 'git_default_source' $defaultSource
+          Write-PathShape 'git_all_source' $allSource
+          for ($i = 0; $i -lt [Math]::Min($default.Count,8); $i++) {
+            Write-PathShape "git_default_$($i+1)" $default[$i].Source
           }
-          if (Get-ChildItem Env: | Where-Object {$_.Name -like 'GIT_*' -and $_.Name -notin @('GIT_OPTIONAL_LOCKS','GIT_TERMINAL_PROMPT')}) {
-            throw 'Unexpected Git environment override'
+          for ($i = 0; $i -lt [Math]::Min($all.Count,8); $i++) {
+            Write-PathShape "git_all_$($i+1)" $all[$i].Source
           }
-          $env:GIT_OPTIONAL_LOCKS = '0'
-          $env:GIT_TERMINAL_PROMPT = '0'
-          $gitVersion = (& $git --version 2>$null | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $gitVersion -cne 'git version 2.56.1.windows.2') {
-            throw 'Unqualified hosted Git executable'
-          }
-          $head = (& $git --no-pager -C $workspace rev-parse HEAD 2>$null | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Checkout event SHA mismatch' }
-          $expected = (& $git --no-pager -C $workspace rev-parse HEAD:scripts/ci_windows_precision.py 2>$null | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $expected -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing exact helper Git blob' }
-          $raw = (& $git --no-pager -C $workspace hash-object --no-filters -- $helper 2>$null | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $raw -cne $expected) { throw 'Raw privileged helper differs from event Git blob' }
-          $env:AA_CI_HELPER_GIT_SHA = $raw
-          $python = Join-Path $env:pythonLocation 'python.exe'
-          $null = Assert-OrdinaryFile $python
-          if ($python -ne 'C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe') {
-            throw 'Unqualified Python runtime executable'
-          }
-          # Exact 174-test suite, one historical skip and each of the original
-          # twelve >=90% coverage reports are enforced by the isolated helper.
-          & $python -I -B $helper
-          exit $LASTEXITCODE
+          Write-PathShape 'python_location' $env:pythonLocation
+          $python = $null
+          try { $python = Join-Path $env:pythonLocation 'python.exe' } catch {}
+          Write-PathShape 'python' $python
+          throw 'Path provenance diagnostic only: HOLD before any Git, Python, helper or account execution'
 
   blender-tests:
     name: Blender integration tests (${{ matrix.version }})
