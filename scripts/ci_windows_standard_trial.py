@@ -829,7 +829,19 @@ def co_read_raw_blobs(index, sizes):
     return result
 
 
-def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False):
+def checkout_status_presence_law(dirty, expected_status):
+    # No changed/extra/staged/rename/duplicate status row is accepted.
+    actual = {name: (code, old) for code, name, old in dirty}
+    unique = len(dirty) == len(actual)
+    exact = unique and actual == expected_status
+    missing_only = (unique and len(actual) < len(expected_status)
+                    and all(expected_status.get(name) == row for name, row in actual.items()))
+    return actual, exact, missing_only
+
+
+def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False,
+                          content_authoritative=False):
+    require(not (status_diagnostic and content_authoritative), "Unexpected checkout proof modes")
     global CHECKOUT_ROOT, CHECKOUT_GIT_EXE, CHECKOUT_GIT_ENV, CHECKOUT_DEADLINE
     CHECKOUT_DEADLINE = deadline
     co_deadline()
@@ -852,8 +864,8 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False):
     eols = co_eol_rows(index)
     dirty = co_dirty_rows(index)
     expected_status = {name: (" M", None) for name in EXACT_DIRTY_EOL}
-    actual_status = {name: (code, old) for code, name, old in dirty}
-    status_matches = len(dirty) == len(EXACT_DIRTY_EOL) and actual_status == expected_status
+    actual_status, status_matches, strict_missing_only = checkout_status_presence_law(
+        dirty, expected_status)
     if not status_matches:
         # co_dirty_rows already restricts names to the exact tracked index,
         # status codes to a fixed alphabet, and total rows to at most 1000.
@@ -862,13 +874,11 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False):
                                               in expected_status.items()),
                           "actual": dirty, "expected_count": len(expected_status),
                           "actual_count": len(dirty)}, sort_keys=True), flush=True)
-    # Only the no-account diagnostic may inspect the remaining byte law
-    # after a strict missing-only status subset. It must still fail before
-    # returning a verified checkout; normal mode retains the original gate.
-    strict_missing_only = (len(dirty) == len(actual_status) < len(expected_status)
-                           and all(expected_status.get(name) == row
-                                   for name, row in actual_status.items()))
-    require(status_matches or (status_diagnostic and strict_missing_only),
+    # Status presence is only a candidate, never proof of clean content.
+    # The prior diagnostic may inspect a missing-only subset and still holds.
+    # The explicit content-authoritative preproof may return only after
+    # all exact bytes/attrs/hashes and stable final metadata are proven.
+    require(status_matches or ((status_diagnostic or content_authoritative) and strict_missing_only),
             "Tracked status differs from exact twenty intrinsic EOL rows")
     require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed after status")
     raw_blobs = co_read_raw_blobs(index, sizes)
@@ -896,7 +906,7 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False):
                       "raw_sha": co_git_hash(work), "index_sha": oid, "clean_sha": clean,
                       "raw_bytes": len(work), "index_bytes": len(blob)}), flush=True)
                 raise TrialError("Exact intrinsic EOL row mismatch")
-            if status_diagnostic:
+            if status_diagnostic or content_authoritative:
                 pinned_status_rows.append({"path": name, "status_present": name in actual_status,
                     "raw_equals_index": work == blob, "raw_sha": co_git_hash(work), "index_sha": oid,
                     "clean_sha": clean, "raw_bytes": len(work), "index_bytes": len(blob),
@@ -923,18 +933,24 @@ def verify_trial_checkout(checkout_root, deadline, status_diagnostic=False):
             and co_verify_all_worktree_paths(index) == paths,
             "Exact checkout metadata changed during source verification")
     co_deadline()
-    if status_diagnostic:
+    if status_diagnostic or content_authoritative:
         require(len(pinned_status_rows) == len(EXACT_DIRTY_EOL), "Incomplete pinned status byte proof")
         print("TRIAL_CHECKOUT_STATUS_BYTE_PROOF", json.dumps({"head": head,
               "tracked": len(index), "raw_blob_sha_verified": len(raw_blobs),
               "clean_exact_native_checkout_rows": clean_count, "stable_recheck": True,
               "status_matches_exact": status_matches, "status_present": len(dirty),
+              "content_authoritative": content_authoritative,
               "missing_expected": sorted(set(expected_status) - set(actual_status)),
               "pinned_rows": pinned_status_rows}, sort_keys=True), flush=True)
-    # Even a full diagnostic byte proof does not accept a status mismatch.
-    require(status_matches, "Tracked status differs from exact twenty intrinsic EOL rows")
+    # The old explicit diagnostic must still HOLD on missing status.
+    # A content-authoritative result is independent of status presence:
+    # all 20 pinned raw bytes/HEAD/index/attrs/clean hashes and 613 other
+    # exact Git-native representations passed, with stable final rechecks.
+    require(status_matches or (content_authoritative and strict_missing_only),
+            "Tracked status differs from exact twenty intrinsic EOL rows")
     print("TRIAL_CHECKOUT_VERIFIED", json.dumps({"head": head, "tracked": len(index),
-          "intrinsic_exact_eol_rows": len(dirty), "clean_exact_native_checkout_rows": clean_count,
+          "intrinsic_exact_eol_rows": len(EXACT_DIRTY_EOL), "observed_intrinsic_status_rows": len(dirty),
+          "content_authoritative": content_authoritative, "clean_exact_native_checkout_rows": clean_count,
           "raw_blob_sha_verified": len(raw_blobs), "all_filters_disabled": True},
           sort_keys=True), flush=True)
     return head, raw_blobs, paths, attrs, settings, eols, dirty
@@ -1744,7 +1760,8 @@ def scratch_dacl_only_trial(runner_temp, deadline, explicit=False):
 
 
 def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
-           protected_scratch_only=False, checkout_status_only=False):
+           protected_scratch_only=False, checkout_status_only=False,
+           content_preaccount_only=False):
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -1759,7 +1776,7 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     checkout = Path(os.environ["GITHUB_WORKSPACE"])
     require(sum((checkout_only, preaccount_only, scratch_acl_only, protected_scratch_only,
-                 checkout_status_only)) <= 1, "Unexpected diagnostic modes")
+                 checkout_status_only, content_preaccount_only)) <= 1, "Unexpected diagnostic modes")
     if scratch_acl_only or protected_scratch_only:
         require(checkout.is_absolute() and runner_temp.is_absolute()
                 and runner_temp != checkout and runner_temp not in checkout.parents
@@ -1774,9 +1791,14 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
             ensure_regular(item, True)
     require(runner_temp != checkout and runner_temp not in checkout.parents,
             "Runner workspace and trial scratch overlap")
-    if checkout_only or preaccount_only or checkout_status_only:
-        verify_trial_checkout(checkout, preaccount_deadline, status_diagnostic=checkout_status_only)
-        if checkout_status_only:
+    if checkout_only or preaccount_only or checkout_status_only or content_preaccount_only:
+        verify_trial_checkout(checkout, preaccount_deadline, status_diagnostic=checkout_status_only,
+                              content_authoritative=content_preaccount_only)
+        if content_preaccount_only:
+            preflight_python_projection(preaccount_deadline)
+            print("TRIAL_CONTENT_PREACCOUNT_ONLY_COMPLETE read_only=True account_creation=False "
+                  "runtime_copy=False projected_runtime_execution=False scratch=False", flush=True)
+        elif checkout_status_only:
             print("TRIAL_CHECKOUT_STATUS_ONLY_COMPLETE read_only=True account_creation=False "
                   "runtime=False scratch=False", flush=True)
         elif preaccount_only:
@@ -1928,6 +1950,8 @@ if __name__ == "__main__":
             parent(protected_scratch_only=True)
         elif sys.argv[1:] == ["--checkout-status-only"]:
             parent(checkout_status_only=True)
+        elif sys.argv[1:] == ["--content-preaccount-only"]:
+            parent(content_preaccount_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:
