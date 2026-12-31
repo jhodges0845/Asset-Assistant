@@ -224,8 +224,107 @@ jobs:
           }
           # Exact 174-test suite, one historical skip and each of the original
           # twelve >=90% coverage reports are enforced by the isolated helper.
-          & $python -I -B $helper
-          exit $LASTEXITCODE
+          # Diagnostic only: reproduce the helper's exact PR predicates without
+          # executing Python or repository code. Preserve the normal refusal.
+          try {
+            if ($env:AA_CI_CONTEXT_MODE -cne 'same_repo_pr') { throw 'Not PR context' }
+            $eventPath = $env:GITHUB_EVENT_PATH
+            if (-not $eventPath.StartsWith($env:RUNNER_TEMP.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($eventPath) -cne 'event.json') { throw 'Event path' }
+            $info = Assert-OrdinaryFile $eventPath
+            if ($info.Length -le 0 -or $info.Length -gt 1048576) { throw 'Event length' }
+            $stream = [IO.File]::Open($eventPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+            try {
+              if ($stream.Length -ne $info.Length) { throw 'Event stream length' }
+              $bytes = New-Object byte[] ([int]$info.Length)
+              $offset = 0
+              while ($offset -lt $bytes.Length) {
+                $n = $stream.Read($bytes,$offset,$bytes.Length-$offset)
+                if ($n -le 0) { throw 'Event short read' }
+                $offset += $n
+              }
+              if ($stream.ReadByte() -ne -1 -or $stream.Length -ne $info.Length) { throw 'Event changed' }
+            } finally { $stream.Dispose() }
+            $postInfo = Assert-OrdinaryFile $eventPath
+            if ($postInfo.Length -ne $info.Length -or $postInfo.LastWriteTimeUtc -ne $info.LastWriteTimeUtc) { throw 'Event metadata changed' }
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try { $digest = [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+            finally { $hasher.Dispose() }
+            if ($digest -cne $env:AA_CI_EVENT_SHA256) { throw 'Event digest mismatch' }
+            $data = (New-Object Text.UTF8Encoding($false,$true)).GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
+            $pr = $data.pull_request
+            $ref = $env:GITHUB_REF
+            $match = [regex]::Match($ref,'^refs/pull/([1-9][0-9]{0,9})/merge$')
+            $expectedNumber = if ($match.Success) { [long]$match.Groups[1].Value } else { -1 }
+            function Exact-Object($value) { return ($value -is [pscustomobject]) }
+            function Exact-Sha($value) { return ($value -is [string] -and $value -cmatch '^[0-9a-f]{40}$') }
+            function Exact-Number($value,[long]$expected) {
+              return (($value -is [int] -or $value -is [long]) -and $value -eq $expected)
+            }
+            function Exact-Repo($value) {
+              return ((Exact-Object $value) -and (Exact-Number $value.id 1358664342) -and
+                  $value.full_name -is [string] -and $value.full_name -ieq 'jhodges0845/Asset-Assistant' -and
+                  (Exact-Object $value.owner) -and (Exact-Number $value.owner.id 41268044))
+            }
+            # Raw commit object headers preserve parents at a shallow boundary.
+            # Bound the immutable object before capturing it; never emit its bytes.
+            $objectType = @(& $git --no-pager -C $workspace cat-file -t $head 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $objectType.Count -ne 1 -or $objectType[0] -cne 'commit') { throw 'Commit type' }
+            $objectSize = @(& $git --no-pager -C $workspace cat-file -s $head 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $objectSize.Count -ne 1 -or $objectSize[0] -cnotmatch '^[1-9][0-9]{0,4}$' -or
+                [long]$objectSize[0] -gt 65536) { throw 'Commit size' }
+            $objectLines = @(& $git --no-pager -C $workspace cat-file -p $head 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $objectLines.Count -lt 3 -or $objectLines.Count -gt 65536) { throw 'Commit read' }
+            $parents = @()
+            $headerEnded = $false
+            $parentSyntax = $true
+            foreach ($line in $objectLines) {
+              if ($line -ceq '') { $headerEnded = $true; break }
+              if ($line.StartsWith('parent ',[StringComparison]::Ordinal)) {
+                if ($line -cnotmatch '^parent [0-9a-f]{40}$') { $parentSyntax = $false; break }
+                $parents += $line.Substring(7)
+                if ($parents.Count -gt 2) { $parentSyntax = $false; break }
+              }
+            }
+            $parentCommand = $headerEnded -and $parentSyntax -and $parents.Count -eq 2 -and
+                $objectLines[0] -cmatch '^tree [0-9a-f]{40}$'
+            $summary = [ordered]@{
+              bounded_event_digest_exact = $true
+              event_object = (Exact-Object $data)
+              event_repo_exact = (Exact-Repo $data.repository)
+              direct_workflow_exact = ($env:GITHUB_WORKFLOW -ceq 'Tests' -and $env:GITHUB_WORKFLOW_REF -ceq ($env:GITHUB_REPOSITORY+'/.github/workflows/tests.yml@'+$ref))
+              workflow_sha_exact = ($env:GITHUB_WORKFLOW_SHA -ceq $env:GITHUB_SHA)
+              ref_shape_exact = $match.Success
+              ref_type_branch = ($env:GITHUB_REF_TYPE -ceq 'branch')
+              ref_name_exact = ($match.Success -and $env:GITHUB_REF_NAME -ceq ($match.Groups[1].Value+'/merge'))
+              event_number_exact = (Exact-Number $data.number $expectedNumber)
+              pr_object = (Exact-Object $pr)
+              action_known = ($data.action -is [string] -and $data.action -cin @('opened','synchronize','reopened'))
+              state_open = ($pr.state -is [string] -and $pr.state -ceq 'open')
+              merge_sha_null = ($null -eq $pr.merge_commit_sha)
+              merge_sha_valid = (Exact-Sha $pr.merge_commit_sha)
+              merge_sha_exact = ((Exact-Sha $pr.merge_commit_sha) -and $pr.merge_commit_sha -ceq $env:GITHUB_SHA)
+              head_object = (Exact-Object $pr.head)
+              base_object = (Exact-Object $pr.base)
+              head_repo_exact = (Exact-Repo $pr.head.repo)
+              base_repo_exact = (Exact-Repo $pr.base.repo)
+              head_sha_valid = (Exact-Sha $pr.head.sha)
+              base_sha_valid = (Exact-Sha $pr.base.sha)
+              head_ref_exact = ($pr.head.ref -is [string] -and $pr.head.ref -ceq $env:GITHUB_HEAD_REF -and
+                  $pr.head.ref -cmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$' -and
+                  -not $pr.head.ref.Contains('..') -and -not $pr.head.ref.Contains('//') -and
+                  -not $pr.head.ref.EndsWith('/') -and -not $pr.head.ref.EndsWith('.') -and -not $pr.head.ref.EndsWith('.lock'))
+              base_ref_exact = ($pr.base.ref -is [string] -and $pr.base.ref -ceq $env:GITHUB_BASE_REF -and $env:GITHUB_BASE_REF -cin @('main','visual-testing'))
+              merge_git_head_exact = ($head -ceq $env:GITHUB_SHA)
+              merge_two_parents = $parentCommand
+              merge_base_parent_exact = ($parentCommand -and (Exact-Sha $pr.base.sha) -and $parents[0] -ceq $pr.base.sha)
+              merge_head_parent_exact = ($parentCommand -and (Exact-Sha $pr.head.sha) -and $parents[1] -ceq $pr.head.sha)
+            }
+            Write-Output ('PR_MERGE_CONTEXT_DIAGNOSTIC '+($summary | ConvertTo-Json -Compress))
+          } catch {
+            Write-Output 'PR_MERGE_CONTEXT_DIAGNOSTIC_PROBE_FAILED'
+          }
+          throw 'Merge context diagnostic only: HOLD before any Python, helper or account execution'
 
   blender-tests:
     name: Blender integration tests (${{ matrix.version }})
