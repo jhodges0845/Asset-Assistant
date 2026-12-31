@@ -1722,6 +1722,56 @@ TEST_DIAGNOSTIC_PATHS = (
 )
 
 
+def exact_avian_lifecycle_positive(lines):
+    prefix = ("test_exact_owned_lifecycle_and_mutable_output (test_precision_avian_owned_work."
+              "AvianOwnedWorkTests.test_exact_owned_lifecycle_and_mutable_output) ... ")
+    owner = ("AVIAN_OWNER_DIAGNOSTIC token_owner_eq_user=True token_elevated=False "
+             "actual_eq_user=True actual_eq_default_owner=True "
+             "root_expected_eq_user=True actual_eq_root_expected=True")
+    positions = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    owner_count = sum(line.count("AVIAN_OWNER_DIAGNOSTIC") for line in lines)
+    if len(positions) != 1 or owner_count != 1:
+        return False
+    i = positions[0]
+    if lines[i] == prefix + "ok":
+        return lines.count(owner) == 1
+    return lines[i] == prefix + owner and i+1 < len(lines) and lines[i+1] == "ok"
+
+
+def sanitized_junction_fixture_rows(lines):
+    pattern = re.compile(r"PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC "
+        r"fixture=(atomic|package) category=(timeout|exit|oserror) "
+        r"returncode=(None|-?\d{1,10}) timeout_ms=(None|\d{1,5}) winerror=(None|\d{1,5}) "
+        r"stderr_nonempty=(True|False) stderr_truncated=(True|False) "
+        r"access_denied=(True|False) privilege=(True|False) elevation=(True|False) "
+        r"not_found=(True|False) junction=(True|False)")
+    rows = []
+    unknown = 0
+    marker = "PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC "
+    for line in lines:
+        if marker not in line:
+            continue
+        match = pattern.fullmatch(line[line.index(marker):])
+        if not match:
+            unknown += 1
+            continue
+        fixture, category, rc, timeout, winerror, *flags = match.groups()
+        convert = lambda value: None if value == "None" else int(value)
+        rc, timeout, winerror = map(convert, (rc, timeout, winerror))
+        if (rc is not None and not -2**31 <= rc <= 2**32-1
+                or timeout is not None and not 0 <= timeout <= 60000
+                or winerror is not None and not 0 <= winerror <= 65535):
+            unknown += 1
+            continue
+        if len(rows) < 8:
+            rows.append({"fixture": fixture, "category": category, "returncode": rc,
+                         "timeout_ms": timeout, "winerror": winerror,
+                         **dict(zip(("stderr_nonempty", "stderr_truncated", "access_denied",
+                                     "privilege", "elevation", "not_found", "junction"),
+                                    (v == "True" for v in flags)))})
+    return {"rows_capped": rows, "unknown_count": min(unknown, 10000)}
+
+
 def sanitized_suite_outcomes(test_text, skip_exact, overall_ok):
     # Only fixed known IDs/paths/outcome labels, bounded counts and categories.
     # Never emit log lines, exception messages, unknown IDs or absolute paths.
@@ -1791,7 +1841,7 @@ def sanitized_suite_outcomes(test_text, skip_exact, overall_ok):
     exception_kinds = {"AssertionError", "FileSafetyError", "object_core.precision_win32_io.FileSafetyError",
         "PermissionError", "OSError", "RuntimeError", "ValueError", "TypeError", "FileNotFoundError",
         "ImportError", "ModuleNotFoundError", "TimeoutError", "subprocess.CalledProcessError",
-        "UnicodeDecodeError", "AttributeError", "KeyError", "IndexError", "ctypes.ArgumentError",
+        "subprocess.TimeoutExpired", "UnicodeDecodeError", "AttributeError", "KeyError", "IndexError", "ctypes.ArgumentError",
         "NotImplementedError", "SystemError", "MemoryError"}
     headers = []
     unknown_failure_count = 0
@@ -1837,6 +1887,7 @@ def sanitized_suite_outcomes(test_text, skip_exact, overall_ok):
             "failed_summary": summary if summary_parse_ok else {},
             "fixed_test_outcomes": {ident: target(ident) for ident in (lifecycle, tamper, skip)},
             "avian_owner_equality_rows_capped": owner_rows,
+            "junction_fixture_diagnostics": sanitized_junction_fixture_rows(lines),
             "recognized_test_ids": len(outcomes), "unknown_verbose_rows": min(unknown_rows, 10000),
             "failure_blocks": failures, "known_failure_block_count": min(len(headers), 10000),
             "unknown_failure_block_count": min(unknown_failure_count, 10000),
@@ -1881,6 +1932,7 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
     lines = test_text.splitlines()
     positives = {test: lines.count(test + " (test_precision_avian_owned_work."
                                    "AvianOwnedWorkTests." + test + ") ... ok") == 1 for test in names}
+    positives["test_exact_owned_lifecycle_and_mutable_output"] = exact_avian_lifecycle_positive(lines)
     print("TRIAL_TEST_EVIDENCE", json.dumps({"counts": counts, "expected_skip_ok": ok and skip_exact,
                                              "positives": positives, "sha256": hashlib.sha256(data).hexdigest()}))
     diagnostic = sanitized_suite_outcomes(test_text, skip_exact, ok)

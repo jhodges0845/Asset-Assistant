@@ -148,7 +148,35 @@ class AtomicTests(unittest.TestCase):
             (external/"sentinel").write_bytes(b"unrelated")
             ps=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
             env=dict(os.environ,AA_ATOMIC_TEST_JUNCTION=str(target),AA_ATOMIC_TEST_TARGET=str(external))
-            subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:AA_ATOMIC_TEST_JUNCTION -Target $env:AA_ATOMIC_TEST_TARGET | Out-Null"],check=True,timeout=15,env=env,capture_output=True,creationflags=0x08000000)
+            try:
+                subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:AA_ATOMIC_TEST_JUNCTION -Target $env:AA_ATOMIC_TEST_TARGET | Out-Null"],check=True,timeout=15,env=env,capture_output=True,creationflags=0x08000000)
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
+                category = ("timeout" if isinstance(exc, subprocess.TimeoutExpired) else
+                            "exit" if isinstance(exc, subprocess.CalledProcessError) else "oserror")
+                rc = getattr(exc, "returncode", None)
+                rc = rc if type(rc) is int and -2**31 <= rc <= 2**32-1 else None
+                timeout = getattr(exc, "timeout", None)
+                timeout_ms = int(timeout*1000) if type(timeout) in (int, float) and 0 <= timeout <= 60 else None
+                winerror = getattr(exc, "winerror", None)
+                winerror = winerror if type(winerror) is int and 0 <= winerror <= 65535 else None
+                stderr = getattr(exc, "stderr", None)
+                stderr_nonempty = isinstance(stderr, (bytes, str)) and bool(stderr)
+                stderr_truncated = isinstance(stderr, (bytes, str)) and len(stderr) > 4096
+                bounded = (stderr[:4096] if isinstance(stderr, bytes) else
+                           stderr[:4096].encode("utf-8", errors="replace")[:4096] if isinstance(stderr, str) else b"")
+                bounded = bounded.replace(b"\x00", b"").lower()
+                access_denied = any(marker in bounded for marker in
+                                    (b"access is denied", b"access denied", b"unauthorizedaccess"))
+                privilege = b"privilege" in bounded
+                elevation = b"elevat" in bounded or b"administrator" in bounded
+                not_found = any(marker in bounded for marker in (b"not recognized", b"not found", b"cannot find"))
+                junction = b"junction" in bounded
+                print("PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC fixture=atomic "
+                      f"category={category} returncode={rc} timeout_ms={timeout_ms} winerror={winerror} "
+                      f"stderr_nonempty={stderr_nonempty} stderr_truncated={stderr_truncated} "
+                      f"access_denied={access_denied} privilege={privilege} elevation={elevation} "
+                      f"not_found={not_found} junction={junction}", flush=True)
+                raise
             self.assertTrue(os.lstat(target).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
             return ORIGINAL(lease,*args)
         result,audit,root,error=self.run_mode("success",inject)

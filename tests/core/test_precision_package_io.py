@@ -286,13 +286,41 @@ class WindowsPackageIOTests(unittest.TestCase):
         # Register even before creation: a process timeout after creating the
         # junction still invokes the exact owned-junction cleanup.
         self.addCleanup(remove_owned_junction)
-        subprocess.run(
-            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-             "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
-             "-Path $env:PRECISION_TEST_JUNCTION "
-             "-Target $env:PRECISION_TEST_TARGET | Out-Null"],
-            env=env, check=True, timeout=15, capture_output=True,
-        )
+        try:
+            subprocess.run(
+                [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                 "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+                 "-Path $env:PRECISION_TEST_JUNCTION "
+                 "-Target $env:PRECISION_TEST_TARGET | Out-Null"],
+                env=env, check=True, timeout=15, capture_output=True,
+            )
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
+            category = ("timeout" if isinstance(exc, subprocess.TimeoutExpired) else
+                        "exit" if isinstance(exc, subprocess.CalledProcessError) else "oserror")
+            rc = getattr(exc, "returncode", None)
+            rc = rc if type(rc) is int and -2**31 <= rc <= 2**32-1 else None
+            timeout = getattr(exc, "timeout", None)
+            timeout_ms = int(timeout*1000) if type(timeout) in (int, float) and 0 <= timeout <= 60 else None
+            winerror = getattr(exc, "winerror", None)
+            winerror = winerror if type(winerror) is int and 0 <= winerror <= 65535 else None
+            stderr = getattr(exc, "stderr", None)
+            stderr_nonempty = isinstance(stderr, (bytes, str)) and bool(stderr)
+            stderr_truncated = isinstance(stderr, (bytes, str)) and len(stderr) > 4096
+            bounded = (stderr[:4096] if isinstance(stderr, bytes) else
+                       stderr[:4096].encode("utf-8", errors="replace")[:4096] if isinstance(stderr, str) else b"")
+            bounded = bounded.replace(b"\x00", b"").lower()
+            access_denied = any(marker in bounded for marker in
+                                (b"access is denied", b"access denied", b"unauthorizedaccess"))
+            privilege = b"privilege" in bounded
+            elevation = b"elevat" in bounded or b"administrator" in bounded
+            not_found = any(marker in bounded for marker in (b"not recognized", b"not found", b"cannot find"))
+            junction = b"junction" in bounded
+            print("PRECISION_JUNCTION_FIXTURE_DIAGNOSTIC fixture=package "
+                  f"category={category} returncode={rc} timeout_ms={timeout_ms} winerror={winerror} "
+                  f"stderr_nonempty={stderr_nonempty} stderr_truncated={stderr_truncated} "
+                  f"access_denied={access_denied} privilege={privilege} elevation={elevation} "
+                  f"not_found={not_found} junction={junction}", flush=True)
+            raise
         info = os.lstat(path)
         self.assertTrue(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
         self.assertEqual(info.st_reparse_tag, stat.IO_REPARSE_TAG_MOUNT_POINT)
