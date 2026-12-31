@@ -45,9 +45,13 @@ def owner_equality_diagnostic(owned,handle):
             buffer=ctypes.create_string_buffer(needed.value)
             _Api.check(token_info(token,kind,buffer,len(buffer),ctypes.byref(needed)),"Read diagnostic token field")
             return buffer
-        user_buf,owner_buf,elevation_buf=info(1),info(4),info(20)
+        user_buf,owner_buf=info(1),info(4)
         user=_PTR.from_buffer(user_buf);default_owner=_PTR.from_buffer(owner_buf)
-        elevated=bool(_DWORD.from_buffer(elevation_buf).value)
+        # TokenElevation has a fixed DWORD result; use its exact buffer.
+        elevation,returned=_DWORD(),_DWORD()
+        elev_ok=token_info(token,20,ctypes.byref(elevation),ctypes.sizeof(elevation),ctypes.byref(returned))
+        elevated=(bool(elevation.value) if elev_ok and returned.value==ctypes.sizeof(elevation)
+                  and elevation.value in (0,1) else "unavailable")
         sd=_PTR()
         if owned.acl.get_security(handle,1,1,None,None,None,None,ctypes.byref(sd))!=0 or not sd.value:
             raise RuntimeError("Cannot read diagnostic child owner")
