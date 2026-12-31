@@ -546,8 +546,14 @@ def ci_context_law(meta, event):
         require(direct and match and ref_type == "branch" and ref_name == match.group(1) + "/merge"
                 and event.get("number") == int(match.group(1)) and type(pr) is dict
                 and event.get("action") in ("opened", "synchronize", "reopened")
-                and pr.get("state") == "open" and pr.get("merge_commit_sha") == meta["sha"],
+                and pr.get("state") == "open" and sha(pr.get("merge_commit_sha"))
+                and pr.get("merge_commit_sha") != "0" * 40,
                 "Unsupported or ambiguous pull request merge context")
+        # The event payload's test merge SHA can differ from the Actions
+        # merge-branch SHA (observed on hosted same-repository PR 452).
+        # Only the exact Actions event SHA plus ordered raw base/head parents
+        # is authoritative; verify_trial_checkout enforces that before any
+        # account or scratch creation. Missing/malformed payload SHA still fails.
         head, base = pr.get("head"), pr.get("base")
         require(type(head) is dict and type(base) is dict
                 and repo(head.get("repo")) and repo(base.get("repo"))
@@ -610,12 +616,17 @@ def host_guard():
     require(signature(event_path.lstat()) == signature(before)
             and hashlib.sha256(data).hexdigest() == os.environ.get("AA_CI_EVENT_SHA256"),
             "Hosted event payload differs from pre-execution proof")
-    mode, parents = ci_context_law(meta, json.loads(data.decode("utf-8")))
+    event = json.loads(data.decode("utf-8"))
+    mode, parents = ci_context_law(meta, event)
     require(mode == os.environ.get("AA_CI_CONTEXT_MODE"), "Hosted event mode differs from pre-execution proof")
     CI_EVENT_HEAD, CI_EVENT_PARENTS, CI_CONTEXT_MODE = meta["sha"], parents, mode
     no_thread_token()
-    print("TRIAL_HOST_CONTEXT", json.dumps({"mode": mode, "same_repo": True,
-          "event_sha_exact": True, "workflow_sha_exact": True}, sort_keys=True), flush=True)
+    context = {"mode": mode, "same_repo": True, "event_sha_exact": True,
+               "workflow_sha_exact": True}
+    if mode == "same_repo_pr":
+        context["pr_merge_payload_sha_exact"] = event["pull_request"]["merge_commit_sha"] == meta["sha"]
+        context["pr_raw_parent_proof_pending"] = True
+    print("TRIAL_HOST_CONTEXT", json.dumps(context, sort_keys=True), flush=True)
 
 
 def acl(root, parent_sid, child_sid, result_dir, deadline):
@@ -968,6 +979,8 @@ def verify_trial_checkout(checkout_root, deadline):
         commit = co_call("cat-file", "-p", head)[1].split(b"\n\n", 1)[0]
         parents = tuple(co_text(line[7:]) for line in commit.split(b"\n") if line.startswith(b"parent "))
         require(parents == CI_EVENT_PARENTS, "Checkout merge parents differ from same-repository event")
+        print("TRIAL_MERGE_PARENT_PROOF", json.dumps({"event_head_exact": True,
+              "ordered_base_head_parents_exact": True}, sort_keys=True), flush=True)
     index, sizes = co_index_and_head()
     paths = co_verify_all_worktree_paths(index)
     require(all(value is not None for value in paths.values()), "Tracked leaf absent")
