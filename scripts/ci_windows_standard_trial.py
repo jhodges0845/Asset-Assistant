@@ -963,22 +963,62 @@ def runtime_file_signature(st):
             st.st_file_attributes, st.st_mode)
 
 
+def runtime_signature_diagnostic(path, stage, expected, observed):
+    # Call only after a mismatch in the existing strict guard. Never log raw
+    # identity/timestamp values or any bytes. Names stay inside the known cache.
+    names = ("device", "inode", "size", "mtime_ns", "links", "attributes", "mode")
+    require(PYTHON_RUNTIME_ROOT in path.parents and path.name != PYTHON_ALIAS_REL,
+            "Runtime mismatch path outside regular inventory")
+    relative = path.relative_to(PYTHON_RUNTIME_ROOT).as_posix()
+    require(len(relative) <= 512 and all(32 <= ord(ch) != 127 for ch in relative),
+            "Runtime mismatch path cannot be reported safely")
+    require(stage in ("pre", "open", "read", "post"), "Unexpected runtime mismatch stage")
+    print("TRIAL_RUNTIME_SIGNATURE_MISMATCH", json.dumps({
+          "relative_path": relative, "stage": stage,
+          "equal": {name: left == right for name, left, right in zip(names, expected, observed)},
+          "expected_size": expected[2], "observed_size": observed[2],
+          "expected_regular": stat.S_ISREG(expected[6]),
+          "observed_regular": stat.S_ISREG(observed[6]),
+          "expected_nonreparse": not bool(expected[5] & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+          "observed_nonreparse": not bool(observed[5] & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+          "expected_single_link": expected[4] == 1, "observed_single_link": observed[4] == 1,
+          "expected_inode_nonzero": expected[1] != 0, "observed_inode_nonzero": observed[1] != 0,
+          "expected_mode": oct(expected[6]), "observed_mode": oct(observed[6]),
+          "expected_attributes": expected[5], "observed_attributes": observed[5]},
+          sort_keys=True), flush=True)
+
+
 def runtime_read_regular(path, expected_signature, deadline):
     phase_check(deadline)
     ensure_regular(path)
     before = path.lstat()
-    require(runtime_file_signature(before) == expected_signature
+    before_signature = runtime_file_signature(before)
+    if before_signature != expected_signature:
+        runtime_signature_diagnostic(path, "pre", expected_signature, before_signature)
+    require(before_signature == expected_signature
             and 0 <= before.st_size <= 64 * 1024 ** 2,
             "Runtime regular source identity/size changed")
     require(path.resolve(strict=True) == path, "Runtime regular source path changed")
     with path.open("rb") as stream:
-        require(runtime_file_signature(os.fstat(stream.fileno())) == expected_signature,
+        open_signature = runtime_file_signature(os.fstat(stream.fileno()))
+        if open_signature != expected_signature:
+            runtime_signature_diagnostic(path, "open", expected_signature, open_signature)
+        require(open_signature == expected_signature,
                 "Runtime regular source open identity changed")
         result = stream.read(before.st_size + 1)
+        if len(result) == before.st_size:
+            read_signature = runtime_file_signature(os.fstat(stream.fileno()))
+            if read_signature != expected_signature:
+                runtime_signature_diagnostic(path, "read", expected_signature, read_signature)
+        else:
+            read_signature = None
         require(len(result) == before.st_size
-                and runtime_file_signature(os.fstat(stream.fileno())) == expected_signature,
+                and read_signature == expected_signature,
                 "Runtime regular source read identity changed")
-    require(runtime_file_signature(path.lstat()) == expected_signature,
+    post_signature = runtime_file_signature(path.lstat())
+    if post_signature != expected_signature:
+        runtime_signature_diagnostic(path, "post", expected_signature, post_signature)
+    require(post_signature == expected_signature,
             "Runtime regular source identity changed after read")
     phase_check(deadline)
     return result
