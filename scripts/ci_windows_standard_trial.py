@@ -1760,7 +1760,14 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
             print("TRIAL_CHECKOUT_ONLY_COMPLETE read_only=True account_creation=False runtime=False scratch=False",
                   flush=True)
         return
-    root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
+    # Both immutable pre-account proofs precede any scratch or account creation.
+    verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
+    verified_runtime = preflight_python_projection(preaccount_deadline)
+    parent_sid, _ = identity(current_process())
+    require(parent_sid != well_known_sid(22), "LocalSystem logon parent unsupported")
+    root_ancestors = scratch_dacl_ancestors(runner_temp)
+    phase_check(preaccount_deadline)
+    root, descriptor_freed = create_exact_protected_scratch(runner_temp, parent_sid, preaccount_deadline)
     root_identity = sid = expected_profile = pw = None
     created = False
     account_attempted = False
@@ -1768,10 +1775,16 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
     state = {"job_empty": True}
     try:
         root_identity = box_identity(root)
+        require(descriptor_freed, "Cannot free explicit scratch descriptor")
         source, tools, coverage, output = (root / n for n in ("src", "python", "coverage", "result"))
-        require(root.parent == runner_temp and len(str(root)) < 100, "Unsupported trial scratch")
-        verified_checkout = verify_trial_checkout(checkout, preaccount_deadline)
-        verified_runtime = preflight_python_projection(preaccount_deadline)
+        require(root.parent == runner_temp and len(str(root)) < 100
+                and scratch_dacl_ancestors(runner_temp) == root_ancestors
+                and root.resolve(strict=True) == root and box_identity(root) == root_identity
+                and not any(root.iterdir()), "Unsupported trial scratch")
+        metadata = scratch_dacl_read_only(root, parent_sid, preaccount_deadline, explicit=True)
+        require(exact_base_scratch_dacl(metadata), "Created scratch DACL or owner is not exact")
+        print("TRIAL_EXPLICIT_SCRATCH_VERIFIED exact_owner_parent=True "
+              "exact_protected_system_parent_full=True ambient_principals=False", flush=True)
         domain = os.environ["COMPUTERNAME"]
         name = "aa_ci_" + secrets.token_hex(5)
         profile_key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
@@ -1784,8 +1797,8 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
         expected_profile = profiles_path / name
         require(not os.path.lexists(expected_profile), "Trial profile collision")
         pw = password_buffer()
-        parent_sid, _ = identity(current_process())
-        require(parent_sid != well_known_sid(22), "LocalSystem logon parent unsupported")
+        require(identity(current_process())[0] == parent_sid,
+                "Explicit scratch parent identity changed before account creation")
         require(account_sid(domain, name, absent_ok=True) is None, "Trial account collision")
         info = UserInfo1(name, C.addressof(pw), 0, 1, None, "Disposable precision test account",
                          0x0001 | 0x0200, None)  # UF_SCRIPT | UF_NORMAL_ACCOUNT
@@ -1861,7 +1874,8 @@ def parent(checkout_only=False, preaccount_only=False, scratch_acl_only=False,
         elif account_attempted:
             require(failed_creation_absent, "Cleanup held: failed account creation absence uncertain")
         # If trial cleanup or identity fails, hold rather than recursively deleting unknown paths.
-        require(root_identity is not None and root.parent == runner_temp,
+        require(root_identity is not None and root.parent == runner_temp
+                and scratch_dacl_ancestors(runner_temp) == root_ancestors,
                 "Trial scratch cleanup held: identity not established")
         verify_cleanup_tree(root, root_identity)
         shutil.rmtree(root)
