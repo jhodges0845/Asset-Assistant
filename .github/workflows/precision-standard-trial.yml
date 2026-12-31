@@ -1,18 +1,18 @@
-name: Windows standard-user precision trial (non-required)
+name: Windows checkout byte diagnostic (non-required)
 on:
   pull_request:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: precision-standard-trial-${{ github.event.pull_request.number }}
+  group: precision-checkout-diagnostic-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 jobs:
   trial:
     if: github.event_name == 'pull_request' && github.event.pull_request.number == 452 && github.event.pull_request.head.ref == 'avian-prepared-grid-path-budget-dec31' && github.event.pull_request.head.repo.full_name == github.repository && github.ref == 'refs/pull/452/merge'
-    name: Precision package I/O standard-user trial (non-required)
+    name: Checkout byte diagnostic (non-required)
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Check out exact event merge commit without persisted credentials
         uses: actions/checkout@v4
@@ -23,6 +23,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run natural standard-account trial
+      - name: Read-only tracked checkout metadata (no account)
         shell: powershell
-        run: python -I -B scripts/ci_windows_standard_trial.py
+        run: python -I -B scripts/ci_windows_checkout_diagnostic.py
