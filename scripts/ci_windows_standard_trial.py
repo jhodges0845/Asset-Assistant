@@ -836,10 +836,18 @@ def verify_trial_checkout(checkout_root, deadline):
     require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed before status")
     eols = co_eol_rows(index)
     dirty = co_dirty_rows(index)
-    require(len(dirty) == len(EXACT_DIRTY_EOL) and
-            {name: (code, old) for code, name, old in dirty}
-            == {name: (" M", None) for name in EXACT_DIRTY_EOL},
-            "Tracked status differs from exact twenty intrinsic EOL rows")
+    expected_status = {name: (" M", None) for name in EXACT_DIRTY_EOL}
+    actual_status = {name: (code, old) for code, name, old in dirty}
+    status_matches = len(dirty) == len(EXACT_DIRTY_EOL) and actual_status == expected_status
+    if not status_matches:
+        # co_dirty_rows already restricts names to the exact tracked index,
+        # status codes to a fixed alphabet, and total rows to at most 1000.
+        print("TRIAL_CHECKOUT_STATUS_MISMATCH",
+              json.dumps({"expected": sorted((code, name, old) for name, (code, old)
+                                              in expected_status.items()),
+                          "actual": dirty, "expected_count": len(expected_status),
+                          "actual_count": len(dirty)}, sort_keys=True), flush=True)
+    require(status_matches, "Tracked status differs from exact twenty intrinsic EOL rows")
     require(co_verify_all_worktree_paths(index) == paths, "Tracked paths changed after status")
     raw_blobs = co_read_raw_blobs(index, sizes)
     clean_count = 0
@@ -1427,7 +1435,7 @@ def sanitized_evidence(root, root_id, output, output_id, require_complete):
                     "Exact per-module coverage gate not observed")
 
 
-def parent():
+def parent(checkout_only=False):
     parent_start = time.monotonic()
     host_guard()
     # Runner first step records system-wide QPC clock before checkout/setup.
@@ -1448,6 +1456,11 @@ def parent():
             ensure_regular(item, True)
     require(runner_temp != checkout and runner_temp not in checkout.parents,
             "Runner workspace and trial scratch overlap")
+    if checkout_only:
+        verify_trial_checkout(checkout, preaccount_deadline)
+        print("TRIAL_CHECKOUT_ONLY_COMPLETE read_only=True account_creation=False runtime=False scratch=False",
+              flush=True)
+        return
     root = Path(tempfile.mkdtemp(prefix="aa_trial_", dir=runner_temp))
     root_identity = sid = expected_profile = pw = None
     created = False
@@ -1565,6 +1578,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 5 and sys.argv[1] == "--child":
             child(*(Path(p) for p in sys.argv[2:]))
+        elif sys.argv[1:] == ["--checkout-only"]:
+            parent(checkout_only=True)
         elif len(sys.argv) == 1:
             parent()
         else:

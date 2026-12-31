@@ -1,19 +1,24 @@
-name: Windows checkout byte diagnostic (non-required)
+name: Windows exact trial checkout preflight (non-required)
 on:
   pull_request:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: precision-checkout-diagnostic-${{ github.event.pull_request.number }}
+  group: precision-standard-trial-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 jobs:
   trial:
     if: github.event_name == 'pull_request' && github.event.pull_request.number == 452 && github.event.pull_request.head.ref == 'avian-prepared-grid-path-budget-dec31' && github.event.pull_request.head.repo.full_name == github.repository && github.ref == 'refs/pull/452/merge'
-    name: Checkout byte diagnostic (non-required)
+    name: Exact trial checkout preflight (non-required)
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - name: Record bounded hosted job monotonic clock
+        shell: powershell
+        run: |
+          $start = ([double]([System.Diagnostics.Stopwatch]::GetTimestamp())) / ([double]([System.Diagnostics.Stopwatch]::Frequency))
+          "AA_CI_JOB_MONOTONIC=$($start.ToString('R',[System.Globalization.CultureInfo]::InvariantCulture))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Check out exact event merge commit without persisted credentials
         uses: actions/checkout@v4
         with:
@@ -23,6 +28,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Read-only tracked checkout metadata (no account)
+      - name: Read-only exact trial checkout preflight (no account)
         shell: powershell
-        run: python -I -B scripts/ci_windows_checkout_diagnostic.py
+        run: python -I -B scripts/ci_windows_standard_trial.py --checkout-only
