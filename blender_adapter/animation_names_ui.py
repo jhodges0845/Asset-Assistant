@@ -51,22 +51,91 @@ def _rig(root):
     return rigs[0]
 
 
-def _activate_action(root, action, scene):
-    asset_recipe_identity(root)
+def _two_owner_fbx_bindings(root, action=None):
+    """Validate the same enrolled FBX root/rig slots used by qualified export."""
+    if (root.get('asset_assistant_source') != 'IMPORTED'
+            or root.get('asset_assistant_import_source') != 'FBX'):
+        return None
+    from .import_normalization import _fbx_slot_owners, _fbx_slot_signature
+    library = tuple(exportable_actions(root))
     rig = _rig(root)
-    rig.animation_data_create()
-    rig.animation_data.action = action
+    active = rig.animation_data.action if rig.animation_data else None
+    if not any(len(a.slots) > 1 for a in library) and not (active and len(active.slots) > 1):
+        return None
+    bindings = _fbx_slot_owners(root, rig)
+    if len(bindings) != 2:
+        raise ValueError('Recovered FBX clip requires its original two bound owner slots; prepare it manually.')
+    if any(not has_animation_record(a) or animation_record(a).source != AnimationSource.IMPORTED
+           or animation_record(a).source_reference != 'FBX' for a in library):
+        raise ValueError('Mixed recovered FBX and other clips must be edited manually.')
+    if action is not None and action not in library:
+        raise ValueError('Choose an enrolled FBX clip with both owner slots; unrelated Actions are preserved.')
+    if any(owner.animation_data.action not in library for owner, _ in bindings):
+        raise ValueError('Recovered FBX clip has an unrelated active owner; prepare it manually.')
+    signatures = [_fbx_slot_signature(a, bindings) for a in library]
+    if not signatures or signatures[0] is None or any(sig != signatures[0] for sig in signatures):
+        raise ValueError('Recovered FBX clip slot, channel or owner identity changed; prepare it manually.')
+    return bindings
+
+
+def _set_clip_frame(scene, action):
     start, end = action.frame_range
     scene.frame_start = int(math.floor(start))
     scene.frame_end = max(scene.frame_start, int(math.ceil(end)))
     scene.frame_set(scene.frame_start)
+
+
+def _activate_action(root, action, scene):
+    asset_recipe_identity(root)
+    rig = _rig(root)
+    bindings = _two_owner_fbx_bindings(root, action)
+    if bindings is None:
+        rig.animation_data_create()
+        rig.animation_data.action = action
+        _set_clip_frame(scene, action)
+        return rig
+
+    previous = [(obj.animation_data, obj.animation_data.action, obj.animation_data.action_slot)
+                for obj, _ in bindings]
+    owners = (*(obj for obj, _ in bindings), *rig.pose.bones)
+    channels = [(owner, owner.rotation_mode, owner.location.copy(), owner.scale.copy(),
+                 owner.rotation_quaternion.copy(), owner.rotation_euler.copy(), tuple(owner.rotation_axis_angle))
+                for owner in owners]
+    frame = (scene.frame_start, scene.frame_end, scene.frame_current, scene.frame_subframe)
+    try:
+        for obj, identifier in bindings:
+            slot, = [slot for slot in action.slots if slot.identifier == identifier]
+            data = obj.animation_data
+            data.action = action
+            data.action_slot = slot
+        _set_clip_frame(scene, action)
+    except Exception:
+        for data, prior_action, prior_slot in previous:
+            data.action = prior_action
+            data.action_slot = prior_slot
+        scene.frame_start, scene.frame_end = frame[:2]
+        try:
+            scene.frame_set(frame[2], subframe=frame[3])
+        finally:
+            for owner, mode, location, scale, quaternion, euler, axis_angle in channels:
+                owner.rotation_mode = mode
+                owner.location = location
+                owner.scale = scale
+                owner.rotation_quaternion = quaternion
+                owner.rotation_euler = euler
+                owner.rotation_axis_angle = axis_angle
+        raise
     return rig
 
 
 def _is_active_action(root, action):
     try:
         rig = _rig(root)
-    except ValueError:
+        bindings = _two_owner_fbx_bindings(root, action)
+        if bindings is not None:
+            return all(o.animation_data.action == action and o.animation_data.action_slot is not None
+                       and o.animation_data.action_slot.identifier == identifier for o, identifier in bindings)
+    except (ValueError, RuntimeError, AttributeError):
         return False
     return rig.animation_data is not None and rig.animation_data.action == action
 
@@ -84,6 +153,7 @@ def _stop_playback(context):
 
 def _prepare_action_edit(root, action, context):
     asset_recipe_identity(root)
+    _two_owner_fbx_bindings(root, action)  # validate before stopping existing playback
     _stop_playback(context)
     rig = _activate_action(root, action, context.scene)
     if context.mode != 'OBJECT':
@@ -104,6 +174,8 @@ def _remove_action(root, action, animation_id=''):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
     asset_recipe_identity(root)
+    if _two_owner_fbx_bindings(root, action) is not None:
+        raise ValueError('Two-owner FBX Actions are preserved; manage or delete them manually in Blender.')
     if has_animation_record(action):
         record = animation_record(action)
         if animation_id and record.animation_id != animation_id:
@@ -124,6 +196,8 @@ def _duplicate_action(root, action, scene):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
     asset_recipe_identity(root)
+    if _two_owner_fbx_bindings(root, action) is not None:
+        raise ValueError('Two-owner FBX Action duplication requires manual Blender editing.')
     source_record = animation_record(action) if has_animation_record(action) else None
     looping = animation_loop_intent(action)
     duplicate = action.copy()
@@ -195,9 +269,14 @@ class ASSET_ASSISTANT_OT_preview_animation_clip(bpy.types.Operator):
         if _is_playing_action(root, action, context):
             _stop_playback(context)
             return {'FINISHED'}
-        _stop_playback(context)
-        _activate_action(root, action, context.scene)
-        bpy.ops.screen.animation_play()
+        try:
+            _two_owner_fbx_bindings(root, action)  # refuse before changing playback state
+            _stop_playback(context)
+            _activate_action(root, action, context.scene)
+            bpy.ops.screen.animation_play()
+        except (ValueError, RuntimeError, AttributeError, TypeError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 
@@ -274,6 +353,8 @@ class ASSET_ASSISTANT_OT_new_animation_clip(bpy.types.Operator):
         if root is None:
             return {'CANCELLED'}
         try:
+            if _two_owner_fbx_bindings(root) is not None:
+                raise ValueError('Creating additional clips on two-owner FBX assets requires manual Blender editing.')
             if self.template == 'IDLE':
                 action, _ = add_idle(root, context.scene)
             elif self.template == 'WALK':

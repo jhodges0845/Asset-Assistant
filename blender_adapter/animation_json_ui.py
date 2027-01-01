@@ -76,6 +76,22 @@ def _pose_payload(bone):
     return payload
 
 
+def _two_owner_json_restriction(root):
+    from .animation_names_ui import _two_owner_fbx_bindings
+    try:
+        if _two_owner_fbx_bindings(root) is None:
+            return None
+    except (ValueError, RuntimeError, AttributeError, TypeError):
+        pass
+    return 'Multi-owner FBX animation JSON is read-only; author synchronized owner slots manually in Blender.'
+
+
+def _require_json_authoring(root):
+    restriction = _two_owner_json_restriction(root)
+    if restriction:
+        raise ValueError(restriction)
+
+
 def build_context_payload(root, rig, scene):
     from .canine_identity import asset_recipe_identity
     identity = asset_recipe_identity(root)
@@ -107,6 +123,12 @@ def build_context_payload(root, rig, scene):
         },
         'reference_animation': None,
     }
+    restriction = _two_owner_json_restriction(root)
+    if restriction:
+        payload['authoring_supported'] = False
+        payload['authoring_restriction'] = restriction
+        payload['instructions']['return_schema'] = None
+        payload['instructions']['rule'] = restriction
     for bone in rig.data.bones:
         payload['rig']['bones'].append({
             'name': bone.name,
@@ -229,6 +251,7 @@ def validate_animation_payload(payload, rig):
 
 
 def create_action_from_payload(root, rig, scene, normalized):
+    _require_json_authoring(root)
     from .canine_identity import asset_recipe_identity
     from .core import CANINE_V16_ASSET_IDENTITY
     identity = asset_recipe_identity(root)
@@ -321,7 +344,9 @@ class ASSET_ASSISTANT_OT_export_animation_context(bpy.types.Operator, ExportHelp
         except (ValueError, OSError, TypeError, RuntimeError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        self.report({'INFO'}, 'Animation context JSON exported for LLM authoring.')
+        self.report({'INFO'}, 'Read-only animation context exported for manual advice.'
+                    if payload.get('authoring_supported') is False
+                    else 'Animation context JSON exported for LLM authoring.')
         return {'FINISHED'}
 
 
@@ -336,6 +361,7 @@ class ASSET_ASSISTANT_OT_import_animation_json(bpy.types.Operator, ImportHelper)
         root = _character(context)
         try:
             rig = _rig(root)
+            _require_json_authoring(root)
             payload = json.loads(Path(self.filepath).read_text(encoding='utf-8'))
             normalized = validate_animation_payload(payload, rig)
         except (ValueError, OSError, json.JSONDecodeError, TypeError) as error:
@@ -380,6 +406,12 @@ def draw_json_roundtrip(layout, context, root):
         return
     box = layout.box()
     box.label(text='LLM ANIMATION JSON', icon='FILE_SCRIPT')
+    restriction = _two_owner_json_restriction(root)
+    if restriction:
+        box.label(text='Read-only context: multi-owner FBX clips.', icon='INFO')
+        box.operator('asset_assistant.export_animation_context_json', text='Export Context JSON', icon='EXPORT')
+        box.label(text='Use Blender for synchronized multi-owner authoring.')
+        return
     box.label(text='Export rig/context, let an LLM author motion, then import it as a new clip.')
     row = box.row(align=True)
     row.operator('asset_assistant.export_animation_context_json', text='Export Context JSON', icon='EXPORT')
