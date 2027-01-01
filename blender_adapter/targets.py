@@ -108,9 +108,9 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
                     action.frame_start -= offset
                     action.frame_end -= offset
             track = data.nla_tracks.new()
+            tracks.append(track)
             track.name = clip_name
             track.strips.new(clip_name, int(round(action.frame_range[0])), action)
-            tracks.append(track)
         yield True
     finally:
         for track in reversed(tracks):
@@ -140,6 +140,66 @@ def _check_fractional_fbx_dependencies(root, scene, actions):
                                'existing constraints, modifiers and other animation are preserved.')
 
 
+def _registered_godot_library(root, *, can_author):
+    """Stage only explicitly registered, same-rig artist Actions on generated assets.
+
+    Existing imported stashes and generated-only export behavior remain unchanged.
+    A mixed library must satisfy the qualified isolated authored-key path; never
+    silently discard an unsupported registered clip or broadcast unrelated Actions.
+    """
+    if root.get("asset_assistant_source") != "GENERATED":
+        return None
+    rig = base_asset_rig(root)
+    if rig is None:
+        return None
+    import bpy
+    from .animation import action_curves, clip_export_name
+    from .animation_lifecycle import exportable_actions, _require_exclusive_rig_use
+    from .animation_records import has_animation_record, animation_record
+    from .core import AnimationSource
+
+    library = exportable_actions(root)
+    artist = tuple(a for a in library if has_animation_record(a)
+                   and animation_record(a).source == AnimationSource.ARTIST)
+    if not artist:
+        return None
+    if not can_author:
+        raise RuntimeError("Registered artist clips require isolated authored-key glTF export; constraints or drivers must be handled manually.")
+    if rig.animation_data and (rig.animation_data.nla_tracks or rig.animation_data.drivers):
+        raise RuntimeError("Existing NLA tracks or drivers are preserved; prepare them manually before multi-clip export.")
+    if any(not a.get("asset_assistant_generated") and a not in artist for a in library):
+        raise RuntimeError("Mixed imported and registered artist clips require manual export preparation.")
+    names = [clip_export_name(a) for a in library]
+    if len(set(names)) != len(names):
+        raise RuntimeError("Animation export names must be unique for this character.")
+    fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
+    allowed = {bone.path_from_id(channel): width for bone in rig.pose.bones
+               for channel, width in (("location", 3), ("scale", 3), ("rotation_euler", 3),
+                                      ("rotation_quaternion", 4), ("rotation_axis_angle", 4))}
+    for action in artist:
+        _require_exclusive_rig_use(root, action)
+        record = animation_record(action)
+        if abs(float(record.fps) - fps) > 1e-6:
+            raise RuntimeError("Registered artist clip FPS differs from scene FPS; select a matching timebase before export.")
+        slots = tuple(action.slots) if hasattr(action, "slots") else ()
+        if len(slots) != 1 or slots[0].target_id_type != "OBJECT":
+            raise RuntimeError("Registered artist export requires one unambiguous object Action slot.")
+        curves = action_curves(action, slots[0])
+        if not curves or not any(curve.keyframe_points for curve in curves):
+            raise RuntimeError("Registered artist export requires a keyed pose Action.")
+        for curve in curves:
+            if (curve.data_path not in allowed
+                    or not 0 <= curve.array_index < allowed[curve.data_path]
+                    or any(modifier.type != "CYCLES" for modifier in curve.modifiers)
+                    or any(not isfinite(value) for key in curve.keyframe_points
+                           for point in (key.co, key.handle_left, key.handle_right) for value in point)):
+                raise RuntimeError("Registered artist export supports bone transform keyframes and cycle modifiers only.")
+    data = rig.animation_data
+    if data and data.action is not None and data.action not in library:
+        raise RuntimeError("Unregistered active artist Action preserved; register it or select a managed clip before export.")
+    return library
+
+
 def _export_gltf(options, root):
     import bpy
     options = dict(options)
@@ -165,19 +225,38 @@ def _export_gltf(options, root):
     # Keep keys only for verified importer stashes without constraints/drivers.
     imported_keys = explicit_merge and can_author and bool(animated) and all(
         has_unchanged_import_stash(obj) for obj in animated)
-    with _stage_generated_animation_tracks(root, zero_start=can_author) as staged:
-        if 'export_animation_mode' in properties:
-            authored = staged and can_author
-            options['export_animation_mode'] = 'ACTIONS' if authored or not staged else 'NLA_TRACKS'
-            # Restrict both generated and imported exports to Actions actually
-            # associated with the selected rig, even in a one-armature scene.
-            if 'export_anim_single_armature' in properties:
-                options['export_anim_single_armature'] = False
-            if authored or imported_keys:
-                options['export_force_sampling'] = False
-                if explicit_merge:
-                    options['export_merge_animation'] = 'NLA_TRACK'
-        return bpy.ops.export_scene.gltf(**options)
+    library = _registered_godot_library(root, can_author=can_author)
+    # Sparse artist clips do not key every bone. The exporter evaluates other
+    # clips in the staged library, and merely restoring the active Action can
+    # leave unrelated unkeyed pose channels changed. Capture raw channel values
+    # instead of decomposing matrices so the editable pose survives exactly.
+    pose = ()
+    if library is not None:
+        pose = tuple((bone, bone.rotation_mode, bone.location.copy(), bone.scale.copy(),
+                      bone.rotation_quaternion.copy(), bone.rotation_euler.copy(),
+                      tuple(bone.rotation_axis_angle)) for bone in base_asset_rig(root).pose.bones)
+    try:
+        with _stage_generated_animation_tracks(root, zero_start=can_author, actions=library) as staged:
+            if 'export_animation_mode' in properties:
+                authored = staged and can_author
+                options['export_animation_mode'] = 'ACTIONS' if authored or not staged else 'NLA_TRACKS'
+                # Restrict both generated and imported exports to Actions actually
+                # associated with the selected rig, even in a one-armature scene.
+                if 'export_anim_single_armature' in properties:
+                    options['export_anim_single_armature'] = False
+                if authored or imported_keys:
+                    options['export_force_sampling'] = False
+                    if explicit_merge:
+                        options['export_merge_animation'] = 'NLA_TRACK'
+            return bpy.ops.export_scene.gltf(**options)
+    finally:
+        for bone, mode, location, scale, quaternion, euler, axis_angle in pose:
+            bone.rotation_mode = mode
+            bone.location = location
+            bone.scale = scale
+            bone.rotation_quaternion = quaternion
+            bone.rotation_euler = euler
+            bone.rotation_axis_angle = axis_angle
 
 
 def is_ready(issues):
