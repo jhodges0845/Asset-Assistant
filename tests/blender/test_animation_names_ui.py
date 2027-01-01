@@ -133,8 +133,28 @@ class AnimationNamesUiTests(unittest.TestCase):
         self.assertNotEqual(original.name, duplicate.name)
         self.assertNotEqual(original_record.animation_id, duplicate_record.animation_id)
         self.assertEqual(AnimationSource.ARTIST, duplicate_record.source)
+        self.assertEqual(duplicate_record.fps, original_record.fps)
+        self.assertEqual(duplicate_record.looping, original_record.looping)
+        self.assertEqual(duplicate_record.root_motion, original_record.root_motion)
+        self.assertTrue(duplicate.use_fake_user)
         self.assertIs(rig.animation_data.action, duplicate)
         self.assertFalse(bool(duplicate.get("asset_assistant_generated")))
+
+
+    def test_duplicate_legacy_unknown_loop_intent_stays_unknown(self):
+        from blender_adapter.animation_records import animation_loop_intent, clear_animation_record
+        from blender_adapter.animation_json_ui import build_context_payload
+        root, rig = self._rigged_human()
+        original, _ = add_idle(root, bpy.context.scene)
+        clear_animation_record(original)
+        self.assertIsNone(animation_loop_intent(original))
+        first = _duplicate_action(root, original, bpy.context.scene)
+        second = _duplicate_action(root, first, bpy.context.scene)
+        self.assertTrue(first.use_fake_user and second.use_fake_user)
+        self.assertIsNone(animation_loop_intent(first))
+        self.assertIsNone(animation_loop_intent(second))
+        self.assertIsNone(build_context_payload(root, rig, bpy.context.scene)['reference_animation']['looping'])
+        self.assertNotEqual(animation_record(first).animation_id, animation_record(second).animation_id)
 
 
 if __name__ == "__main__":

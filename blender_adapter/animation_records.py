@@ -16,6 +16,7 @@ from .core import (
 
 _ANIMATION_RECORD_KEY = "asset_assistant_animation_record"
 _ANIMATION_ID_KEY = "asset_assistant_animation_id"
+_LOOP_INTENT_UNKNOWN_KEY = "asset_assistant_loop_intent_unknown"
 
 
 def has_animation_record(action):
@@ -107,6 +108,13 @@ def animation_record(action):
     if action.get(_ANIMATION_ID_KEY) != record.animation_id:
         raise ValueError("Action animation id no longer matches its persisted record")
     return record
+
+
+def animation_loop_intent(action):
+    """Return known loop intent, or None when a legacy/artist source is unknown."""
+    if not has_animation_record(action) or action.get(_LOOP_INTENT_UNKNOWN_KEY):
+        return None
+    return animation_record(action).looping
 
 
 def inspect_animation_record(root, action):
