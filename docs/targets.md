@@ -1,5 +1,11 @@
 # Export files from Blender
 
+**Godot-first alpha:** GLB and separate glTF are the primary game-engine paths.
+Unity and Unreal FBX remain available but native certification of the current
+candidate is deferred to Beta. Cura STL is a separate print workflow whose
+manual slicing review remains pending. Historical results below are evidence
+for their tested versions, not certification of a new candidate.
+
 In the **Asset Assistant** sidebar, open **Export**. Select the asset and
 destination, then use **Run Validation**. For Godot, **File Format** defaults to
 **GLB (.glb)** for one portable file. Choose **Separate glTF (.gltf)** for editable
@@ -11,18 +17,19 @@ last explicit check. Export runs a fresh preflight before writing the file.
 | Destination | Output | Included |
 | --- | --- | --- |
 | Godot | `.glb` by default; `.gltf` also allowed | Meshes, supported materials/textures, rig and generated animation library |
-| Unity | `.fbx` | Meshes, basic materials, saved image textures, rig and generated animation stacks |
-| Unreal Engine | main `.fbx` plus one `.fbx` sidecar per generated clip | Main skeletal model/material data plus destination-specific animation sidecars imported against the model skeleton |
+| Unity (experimental) | `.fbx` | Meshes, basic materials, saved image textures, rig and generated animation stacks |
+| Unreal Engine (experimental) | main `.fbx` plus one `.fbx` sidecar per generated clip | Main skeletal model/material data plus destination-specific animation sidecars imported against the model skeleton |
 | Cura | `.stl` | Evaluated current-pose printable geometry in millimetres; no rig, animation or materials |
 
 ## Blender steps
 
-1. Build the current add-on with `python -m scripts.build_blender_addon`, install `dist/asset_assistant.zip`, and restart Blender if an older build was loaded.
-2. Generate or choose the model. Add only the rigging/animation stages supported by that provider and asset use.
-3. In **Export**, choose the destination. For game assets, use **Add Missing Materials** or assign your own. The helper fills empty assignments and preserves existing materials.
-4. Click **Run Validation** after changing the asset or destination. Resolve warnings and errors. Textured models need UVs and image data. Procedural shaders may need baking.
-5. When **Export Asset** enables, click it, choose an existing directory and filename, then confirm. Export performs another fresh preflight after the file browser closes before writing.
-6. Import through the destination application's normal UI. There is no custom destination connector to install.
+Follow [the first asset walkthrough](workflow.md) to create or import, modify,
+rig/animate when appropriate, validate and save an editable checkpoint.
+
+1. In **Export**, choose the asset, destination and format.
+2. Use **Add Missing Materials** for game assets if needed, then **Run Validation**. Resolve actionable warnings and errors.
+3. When **Export Asset** enables, choose a new filename in an existing directory.
+4. Import using the destination application's normal UI and inspect the result. No special destination connector is required.
 
 Changing target, provider settings, geometry, material, rig, animation, or print-scale controls invalidates the stored readiness snapshot through supported Asset Assistant UI paths. Low-level direct Blender edits can make the snapshot stale, which is why actual export always revalidates current scene state. Existing output files are preserved; use a new filename when iterating. Separate glTF requires an appropriate directory for its binary/texture sidecars. An exporter failure can leave partial files for review.
 
@@ -54,12 +61,16 @@ evaluating motion. The high-density review settings increase memory use.
 
 ### Unity
 
+*Experimental until Beta certification.*
+
 Unity uses FBX with a separate animation stack for each generated clip. The exporter stages only the intended generated actions and restores temporary action/NLA state afterward. Verify imported model/rig and clip availability; Humanoid retargeting is a separate certification dimension.
 
 For generated clips with fractional-frame endpoints, turn off **Resample Curves** in Unity's model **Animation** import settings, then Apply. The FBX preserves the original playback FPS and dense timestamp samples; Unity's default resampling can change the last pose even when the displayed duration is correct. In Unity 2020.3.31f1, the default Human Idle/Walk/Run imported at 4/1.2/0.72 seconds with exact first/last baked-skin agreement when resampling was disabled, both with default keyframe reduction and with compression off. Disabling compression alone did not preserve the Walk/Run endpoints. This verifies duration and loop closure, not artistic motion, avatar mapping or all Unity versions.
 
 
 ### Unreal Engine
+
+*Experimental until Beta certification.*
 
 Unreal uses a destination-specific bundle. Exporting `Human_Unreal.fbx` produces the main skeletal model file plus sidecars such as `Human_Unreal_Idle.fbx` and `Human_Unreal_Walk.fbx`.
 
@@ -77,7 +88,7 @@ Validation checks the prepared printable result for important geometry condition
 
 CI runs integration tests in Blender 5.2.1 and core tests on Python 3.9 through 3.12. Coverage exercises UI operators, snapshot-based export gating, fresh export preflight, material preparation, scene scoping, FBX/GLB animation packaging, texture behavior, Cura Human preparation/scale behavior and isolated packaged-add-on export paths.
 
-Human 1.0 has completed manual destination evidence for Godot, Unity and Unreal. Cura has earlier Box slicing evidence plus automated Human preparation and scaling coverage; broader representative Human slicing/physical-print review remains separate certification work. See [Target verification](target-verification.md).
+Historical Human 1.0 destination checks for Godot, Unity and Unreal remain documented in [Target verification](target-verification.md). They do not qualify today's anatomy or motion. Cura has earlier Box slicing evidence and Human preparation/scaling automation; representative manual slicing remains pending. See the current [alpha acceptance checklist](alpha-acceptance.md).
 
 A nonempty exported file is not a guarantee of production readiness.
 

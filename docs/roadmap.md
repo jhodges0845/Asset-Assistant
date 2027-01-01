@@ -2,6 +2,23 @@
 
 This is the working source of truth for current development priorities. Before continuing development, verify live GitHub main, open PRs, and CI state rather than assuming the state recorded here is still current.
 
+## Current alpha scope
+
+Godot is the first game-engine target: ordinary GLB (default) and separate glTF, with correct destination import/playback and visible static LOD switching. Existing Unity and Unreal FBX exports remain experimental; native certification of the current candidate is deferred to Beta. This does not remove the imported FBX artist workflow from the pre-alpha gate. Cura/STL review remains a separate pending print gate, and skinned LOD remains experimental outside static-LOD acceptance.
+
+The [first asset walkthrough](workflow.md) is the user guide; the [single owner review](alpha-acceptance.md) and [full manual matrix](production-readiness-checklist.md) describe acceptance. Earlier dated checkpoints below are historical evidence, not new acceptance or an expanded native-engine requirement.
+
+| Open work | Gate |
+| --- | --- |
+| [#412 Human](https://github.com/jhodges0845/Asset-Assistant/issues/412), [#413 Quadruped](https://github.com/jhodges0845/Asset-Assistant/issues/413), [#415 Avian](https://github.com/jhodges0845/Asset-Assistant/issues/415) | Model and motion quality, supported playback/export, owner visual review. |
+| [#399 Static LOD](https://github.com/jhodges0845/Asset-Assistant/issues/399) | Actual UI, source preservation and visible distance switching still need acceptance; implementation evidence is not sign-off. |
+| [#236 Model JSON](https://github.com/jhodges0845/Asset-Assistant/issues/236), [#231 Animation JSON](https://github.com/jhodges0845/Asset-Assistant/issues/231) | Individual manual/artist-control acceptance remains open. |
+| [#225 Separate glTF](https://github.com/jhodges0845/Asset-Assistant/issues/225) | Actual destination acceptance remains open despite implemented UI/reimport coverage. |
+| [#208 Imported assets](https://github.com/jhodges0845/Asset-Assistant/issues/208) | Manual logical asset workflow matrix remains open. |
+| [#220 Final acceptance](https://github.com/jhodges0845/Asset-Assistant/issues/220) | Frozen installed candidate, manual acceptance, explicit owner decision. |
+
+No issue is closed by this documentation or by an unrelated automated pass.
+
 ## 2026-12-28 experimental quadruped gait checkpoint
 
 - [x] Qualify direct structural poses for all three opt-in v17 presets, Walk and Trot: 3,096 poses, each passing native and independent surface checks with exact loop-end pose parity. See [experimental quadruped preview](quadruped-preview.md#structural-gait-checkpoint-2026-12-28).
@@ -29,7 +46,7 @@ See [engineering evidence](alpha-evidence.md) and the [single owner walkthrough]
 
 - [x] Exercise #399 current-asset selection, owned Box-to-rock changes and three-level Godot import. Keep live preview, apply, discard and rendered switching open.
 - [x] Extend #236 profiles and #225 separate glTF round-trip coverage. Keep #208 imported hierarchy and #231 animation authoring acceptance open.
-- [ ] Complete #220 visual and functional acceptance on the combined build, including previous HW and PW observations, native editors and artist edits. Keep skinned LOD experimental.
+- [ ] Complete #220 visual and functional acceptance on the combined build, including previous HW and PW observations, current-scope native destination checks and artist edits. Keep skinned LOD experimental.
 - [ ] Verify CI on the approved integration commit before publication.
 
 ## Repository housekeeping checkpoint — 2026-11-03
@@ -219,7 +236,7 @@ The animation LLM JSON workflow is established separately. Continue improving se
 - [ ] Animation semantic calibration/vocabulary follow-up for stronger first-attempt LLM animation quality.
 - [ ] Visually accept/reject the bone-driven hair tier before any physics-hair work.
 - [ ] Perform representative Human Cura slicing/physical-print review.
-- [ ] Verify Godot, Unity and Unreal output after major Human geometry changes, including Idle/Walk/Run and a self-rigged component case.
+- [ ] Verify Godot output after major Human geometry changes, including Idle/Walk/Run and a self-rigged component case; repeat native Unity and Unreal certification during Beta.
 - [ ] Continue Export UI hierarchy/blocked-reason polish and explicit glTF UI/documentation work where still open.
 - [ ] Semantic static-model proof such as Box -> recognizable rock.
 - [ ] Test coverage, documentation and architecture cleanup at meaningful checkpoints rather than allowing long implementation chains to drift.

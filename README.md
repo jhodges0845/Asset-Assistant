@@ -1,16 +1,14 @@
 # Asset Assistant
 
-Asset Assistant is an open-source Blender add-on for generating editable models,
-rigging characters, creating animation clips and exporting assets to game engines
-or Cura. It uses a standalone Python core and a Blender adapter.
+Asset Assistant is an open-source Blender add-on for building editable 3D assets, rigging and animating characters, and exporting to game engines or Cura.
 
-**Pre-alpha · Blender 5.2.1.** Work on a copy of your scene. Model quality,
-motion and destination playback are still under review.
-See the [roadmap](docs/roadmap.md) and [acceptance checklist](docs/alpha-acceptance.md).
+**Pre-alpha · Blender 5.2.1 · Godot-first.** Work on a copy of your scene. Model quality, motion and destination playback still need final acceptance. This is not a released alpha.
+
+<a id="get-started"></a>
 
 ## Install from source
 
-Clone or download the repository. From its root, run the following command.
+Clone or download the repository. From its root, run:
 
 ```sh
 python -m scripts.build_blender_addon
@@ -18,61 +16,43 @@ python -m scripts.build_blender_addon
 
 1. In Blender, open **Edit > Preferences > Add-ons > Install from Disk**.
 2. Choose `dist/asset_assistant.zip` and enable **Asset Assistant**.
-3. In Object Mode, press **N** in the 3D Viewport. Open **Asset Assistant**.
+3. In Object Mode, press **N** in the 3D Viewport and open **Asset Assistant**.
+4. Follow the [first asset walkthrough](docs/workflow.md) to create or import a model, preview changes, add a rig and clips if needed, save an editable checkpoint and export.
 
-For an existing installation, follow the [update instructions](docs/blender.md#update-from-an-earlier-version).
+For existing installations, see the [update and uninstall instructions](docs/blender.md).
 
-## Make your first asset
+<a id="make-your-first-asset"></a>
 
-In **Create > Generate**, choose **Human** and generate the model. If you see
-**Replace**, check which asset is selected before continuing. In **Animate >
-Rig & Pose**, choose **Add Basic Rig**, then generate **Walk** and play it.
-
-| Model | Generated clips | What to try |
+| Starting model | Available generated clips | Example |
 | --- | --- | --- |
-| Human | Idle, Walk, Run | Adjust proportions and inspect joint bends. |
-| Quadruped | Idle, Walk, Run | Change the muzzle and check paw contact. |
-| Avian | Idle, Walk, Flight | Compare folded wings with the flight cycle. |
-| Box | Static | Increase Rock Shape and preview lower levels of detail. |
+| Human | Idle, Walk, Run | Adjust proportions; inspect joint bends. |
+| Quadruped | Idle, Walk, Run | Inspect muzzle and paw contact. |
+| Avian | Idle, Walk, Flight | Review folded wings and flight. |
+| Box | None (static) | Increase Rock Shape and preview static LODs. |
 
-Use **Create > Modify** to preview edits and **Components** to manage attachments.
-Older assets retain their existing geometry. Generate a new asset to see updated
-defaults. See the [workflow guide](docs/workflow.md), [Human walkthrough](docs/human-workflow.md)
-and [animation guide](docs/animation.md).
+Available clips are not a promise of final motion quality. The separate experimental quadruped previews have narrower capabilities; see [known limits](docs/workflow.md#known-limits).
 
 ## Export
 
-Choose a destination in **Export**. Click **Run Validation**, resolve warnings
-and errors, then choose **Export Asset**. Check the result in the destination app.
+Godot is the first game-engine acceptance target. Use **GLB** for a single portable file, or choose **Separate glTF** and keep its companion files together. Validate in Blender and check the import and playback in Godot. Keep a separate editable `.blend` checkpoint.
 
-| Destination | Output |
-| --- | --- |
-| Godot | GLB by default, or separate glTF with its companion files |
-| Unity | FBX with supported materials and animation stacks |
-| Unreal Engine | Model FBX plus one FBX per generated clip for animated assets |
-| Cura | STL of the evaluated current pose in millimetres |
+Unity and Unreal FBX options remain available as experimental engine paths; native certification of the current candidate is deferred to Beta. Cura STL remains a separate print workflow requiring its own validation and slicing review. Static LOD bundles require engine-side switching; skinned LOD is experimental.
 
-See [export instructions](docs/targets.md) and [target verification](docs/target-verification.md).
-Static LOD bundles need engine-side switching rules. [Skinned LOD](docs/lod-workflow.md)
-is experimental.
+See [export instructions](docs/targets.md) and the [alpha acceptance checklist](docs/alpha-acceptance.md).
+
+## More help
+
+- [First asset walkthrough](docs/workflow.md)
+- [Animation and clip selection](docs/animation.md), [components and editable checkpoints](docs/editable-asset-workflow.md), [artist-control rules](docs/artist-control-contract.md)
+- [Model JSON](docs/model-json-roundtrip.md), [animation JSON](docs/animation-llm-json.md), [static and experimental skinned LOD](docs/lod-workflow.md)
+- [Known issues and development roadmap](docs/roadmap.md) · [Report a bug](https://github.com/jhodges0845/Asset-Assistant/issues/new?template=bug_report.yml)
 
 ## Develop
 
-Start with the [contributor guide](CONTRIBUTING.md) for test commands and the
-[architecture overview](docs/architecture.md) for module boundaries.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and [architecture](docs/architecture.md) for module boundaries. The standalone `object_core` owns portable geometry, skeletons and animation; `blender_adapter` owns Blender UI and export. `tests` and `scripts` cover testing and packaging.
 
-| Directory | Responsibility |
-| --- | --- |
-| [object_core](object_core/) | Portable geometry, skeletons, animation and validation |
-| [object_core/providers](object_core/providers/) | Model-specific parameters, recipes and capabilities |
-| [blender_adapter](blender_adapter/) | Blender data, sidebar, operators and export |
-| [tests](tests/) | Core and Blender regression tests |
-| [scripts](scripts/) | Packaging, integration tests and review tools |
-
-The installed module retains the `humanoid_blender` identifier for compatibility
-with existing files and scripts. See [providers](docs/providers.md) for the model interface.
+The installed module retains the `humanoid_blender` identifier for compatibility with existing files and scripts. See [providers](docs/providers.md) for the model interface.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE) · [Notices](NOTICE). Generated models do not need
-to use the GPL merely because they were created with this program.
+[GPL-3.0-or-later](LICENSE) · [Notices](NOTICE). Generated models do not need to use the GPL merely because they were created with this program.
