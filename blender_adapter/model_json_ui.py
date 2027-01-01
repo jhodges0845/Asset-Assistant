@@ -33,6 +33,13 @@ def _draw_artist_modify(workflow_ui, modify_ui, ui, panel, context):
         empty.label(text="Choose an Asset Assistant asset to edit.", icon="INFO")
         empty.prop(settings, "target", text="Asset")
         return
+    if root.get("asset_assistant_source") in ("IMPORTED", "ADOPTED"):
+        artist = layout.box()
+        workflow_ui._section_header(artist, "ARTIST MODEL CONTEXT", "Read-only advice for imported assets", "FILE_SCRIPT")
+        artist.label(text="Source remains artist-owned.")
+        artist.operator("asset_assistant.modify_export_inspection", text="Export Artist Model Context JSON", icon="EXPORT")
+        artist.label(text="Manual Blender edits only; no model change import.", icon="INFO")
+        return
     try:
         provider = modify_ui.provider_for(root)
     except (ValueError, TypeError, AttributeError) as error:

@@ -63,7 +63,7 @@ The JSON path uses the same preservation-first Modify architecture as manual cha
 
 Generated provider parameters and executable semantic operations are supported today. Arbitrary raw vertex editing is intentionally not part of this contract.
 
-Imported/artist-authored base assets remain a follow-up for the richer model-context work tracked in issue #236. Their geometry cannot safely be treated as if it had original provider parameters; future support should use derived measurements/landmarks and explicitly scoped artist-safe operations.
+For an imported/artist-owned working asset, **Create > Modify > Export Artist Model Context JSON** provides read-only measured base bounds, mesh/rig landmarks and registered component ownership for manual editing advice. The file identifies the source as artist-protected, reports dimensions using the declared scene scale (not independently verified real-world size), and does not expose invented provider parameters or an executable return schema. Importing or applying automated model changes to those assets remains unsupported and tracked in issue #236; use Blender's normal editing tools and preserve the original.
 
 ## Follow-up cleanup
 
