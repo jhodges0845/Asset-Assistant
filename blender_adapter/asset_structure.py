@@ -8,12 +8,15 @@ particular importer root.
 """
 
 import bpy
+import json
 
 
 _IMPORT_GROUP_KEY = "asset_assistant_import_group"
 _IMPORT_ROOT_KEY = "asset_assistant_import_root"
 _COMPONENT_ID_KEY = "asset_assistant_component_id"
 _COMPONENT_RIG_KEY = "asset_assistant_component_rig"
+_COMPONENT_RECORD_KEY = "asset_assistant_component_record"
+_COMPONENTS_KEY = "asset_assistant_components"
 
 
 def _metadata(obj, key, default=None):
@@ -53,6 +56,84 @@ def _is_component_member(obj):
     return bool(_metadata(obj, _COMPONENT_ID_KEY)) or bool(_metadata(obj, _COMPONENT_RIG_KEY, False))
 
 
+def _registered_import_components(root, members, universe, group):
+    """Include only registry-matched attached component trees of this import.
+
+    New components are not importer-created objects and deliberately have no
+    import-group marker. Neither a matching component ID alone nor arbitrary
+    hierarchy descendants are evidence of ownership.
+    """
+    try:
+        documents = json.loads(_metadata(root, _COMPONENTS_KEY, "[]"))
+    except (TypeError, ValueError):
+        return ()
+    if not isinstance(documents, list):
+        return ()
+    registered = {}
+    duplicates = set()
+    for document in documents:
+        if not isinstance(document, dict) or not isinstance(document.get("component_id"), str):
+            continue
+        component_id = document["component_id"]
+        if not component_id.strip():
+            continue
+        if component_id in registered:
+            duplicates.add(component_id)
+        registered[component_id] = document
+    descendants = tuple(_walk_hierarchy(root))
+    universe_set = set(universe)
+    group_members = set(members)
+    result = []
+    for component_id, document in registered.items():
+        if component_id in duplicates:
+            continue
+        roots = []
+        for obj in descendants:
+            if (obj not in universe_set or _metadata(obj, _COMPONENT_ID_KEY) != component_id
+                    or _import_group(obj) not in ("", group)):
+                continue
+            raw = _metadata(obj, _COMPONENT_RECORD_KEY)
+            if not isinstance(raw, str):
+                continue
+            try:
+                matched = json.loads(raw) == document
+            except (TypeError, ValueError):
+                matched = False
+            if matched:
+                roots.append(obj)
+        if len(roots) != 1:
+            continue
+        component_root = roots[0]
+        parent = getattr(component_root, "parent", None)
+        target = document.get("attachment_target")
+        if target == "asset_root":
+            if parent != root:
+                continue
+        elif isinstance(target, str) and target.startswith("bone:"):
+            if (parent not in group_members or getattr(parent, "type", None) != "ARMATURE"
+                    or _is_component_member(parent) or not target[5:]
+                    or getattr(component_root, "parent_type", None) != "BONE"
+                    or getattr(component_root, "parent_bone", None) != target[5:]):
+                continue
+            bones = getattr(getattr(parent, "data", None), "bones", None)
+            if bones is not None and target[5:] not in bones:
+                continue
+        else:
+            continue
+
+        def owned_subtree(obj):
+            if (obj not in universe_set or _metadata(obj, _COMPONENT_ID_KEY) != component_id
+                    or _import_group(obj) not in ("", group)
+                    or (obj != component_root and _metadata(obj, _COMPONENT_RECORD_KEY) is not None)):
+                return
+            yield obj
+            for child in tuple(getattr(obj, "children", ())):
+                yield from owned_subtree(child)
+
+        result.extend(owned_subtree(component_root))
+    return tuple(result)
+
+
 def asset_boundary(selected, objects=None):
     """Return ``(logical_root, members)`` for one asset candidate.
 
@@ -66,6 +147,12 @@ def asset_boundary(selected, objects=None):
 
     group = _import_group(selected)
     universe = tuple(objects) if objects is not None else tuple(bpy.data.objects)
+    # A registered component may have no import-group marker of its own.
+    # Resolve its actual imported ancestor, then require verified membership.
+    ancestor = selected
+    while not group and getattr(ancestor, "parent", None) is not None:
+        ancestor = ancestor.parent
+        group = _import_group(ancestor)
     if group:
         members = tuple(obj for obj in universe if _import_group(obj) == group)
         if members:
@@ -78,7 +165,13 @@ def asset_boundary(selected, objects=None):
                     obj for obj in members if getattr(obj, "parent", None) not in members
                 )
                 root = roots[0] if roots else selected
-            return root, members
+            components = _registered_import_components(root, members, universe, group)
+            complete = tuple(dict.fromkeys((*members, *components)))
+            if selected in complete:
+                return root, complete
+            # An unregistered or foreign child attached below an imported
+            # asset is not permission to operate on that asset's boundary.
+            return selected, tuple(_walk_hierarchy(selected))
 
     root = _hierarchy_root(selected)
     return root, tuple(_walk_hierarchy(root))
@@ -128,8 +221,8 @@ def asset_rigs(root, objects=None):
     return tuple(rigs.values())
 
 
-def animation_count_for_object(obj):
-    """Count unique animation Actions referenced by one Blender object.
+def _action_references(obj):
+    """Collect unique animation Actions referenced by one Blender object.
 
     Blender's GLB importer can expose the same clip both as the active Action and as
     an NLA strip. Counting the active slot plus NLA tracks therefore over-reports
@@ -138,26 +231,40 @@ def animation_count_for_object(obj):
     """
     animation_data = getattr(obj, "animation_data", None)
     if animation_data is None:
-        return 0
+        return ()
     actions = {}
     active = getattr(animation_data, "action", None)
     if active is not None:
-        actions[id(active)] = active
+        actions[_action_identity(active)] = active
     for track in tuple(getattr(animation_data, "nla_tracks", ())):
         for strip in tuple(getattr(track, "strips", ())):
             action = getattr(strip, "action", None)
             if action is not None:
-                actions[id(action)] = action
-    return len(actions)
+                actions[_action_identity(action)] = action
+    return tuple(actions.values())
+
+
+def _action_identity(action):
+    pointer = getattr(action, "as_pointer", None)
+    return pointer() if callable(pointer) else id(action)
+
+
+def animation_count_for_object(obj):
+    return len(_action_references(obj))
 
 
 def asset_animation_count(root, objects=None):
-    members = base_asset_members(root, objects=objects)
-    count = sum(animation_count_for_object(obj) for obj in members)
-    for rig in asset_rigs(root, objects=objects):
-        if rig not in members:
-            count += animation_count_for_object(rig)
-    return count
+    logical_root, _ = asset_boundary(root, objects=objects)
+    members = base_asset_members(logical_root, objects=objects)
+    rigs = asset_rigs(logical_root, objects=objects)
+    relevant = (*members, *(rig for rig in rigs if rig not in members))
+    linked = {_action_identity(action) for obj in relevant for action in _action_references(obj)}
+    if len(rigs) == 1 and _metadata(rigs[0], "asset_assistant_rig_id"):
+        # Explicit same-rig clip records are ownership evidence even when an
+        # inactive Action is not linked to an active slot or NLA strip.
+        from .animation_lifecycle import managed_actions
+        linked.update(_action_identity(action) for action in managed_actions(logical_root))
+    return len(linked)
 
 
 def logical_asset(root, objects=None):

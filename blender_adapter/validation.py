@@ -36,7 +36,8 @@ def inspect_character(root):
     return inspect_objects([root] + list(root.children) if root is not None else [])
 
 
-def inspect_objects(objects, *, require_manifold_geometry=True):
+def inspect_objects(objects, *, require_manifold_geometry=True, verified_rigid_meshes=(),
+                    allow_untextured_rigid_without_uv=False):
     """Inspect an explicit scope without modifying scene data.
 
     Closed surfaces remain the conservative default. Game target profiles can
@@ -45,6 +46,7 @@ def inspect_objects(objects, *, require_manifold_geometry=True):
     """
     import bpy
     objects = tuple(objects)
+    verified_rigid_meshes = set(verified_rigid_meshes)
     meshes = [obj for obj in objects if obj.type == "MESH"]
     rigs = [obj for obj in objects if obj.type == "ARMATURE"]
     invalid, materials_missing, uv_missing = [], [], []
@@ -60,14 +62,36 @@ def inspect_objects(objects, *, require_manifold_geometry=True):
                or len(edges) != len(data.edges))
         if bad:
             invalid.append(obj.name)
+        used_materials = set()
+        incomplete_materials = False
         for face in data.polygons:
             index = face.material_index
             material = obj.material_slots[index].material if index < len(obj.material_slots) else None
             if material is None:
+                incomplete_materials = True
                 materials_missing.append(obj.name)
             else:
                 materials[material.as_pointer()] = material
-        if data.uv_layers.active is None or any(not isfinite(value) for uv in data.uv_layers.active.data for value in uv.uv):
+                used_materials.add(material)
+        if data.uv_layers.active is None:
+            # Only registry-validated rigid accessories using flat materials
+            # may lack UVs when textures are not explicitly required.
+            def flat_material(material):
+                tree = active_material_tree(material)
+                if tree is None:
+                    return False
+                outputs = [node for node in tree.nodes
+                           if node.type == "OUTPUT_MATERIAL" and node.is_active_output]
+                if len(outputs) != 1 or not outputs[0].inputs["Surface"].is_linked:
+                    return False
+                shader = outputs[0].inputs["Surface"].links[0].from_node
+                return shader.type == "BSDF_PRINCIPLED" and not any(_image_nodes(tree))
+            flat_rigid = (obj in verified_rigid_meshes and allow_untextured_rigid_without_uv
+                          and not incomplete_materials and bool(used_materials)
+                          and all(flat_material(material) for material in used_materials))
+            if not flat_rigid:
+                uv_missing.append(obj.name)
+        elif any(not isfinite(value) for uv in data.uv_layers.active.data for value in uv.uv):
             uv_missing.append(obj.name)
         if any(abs(value - 1) > 1e-6 for value in obj.scale):
             transform_warnings.append(obj.name + ": review unapplied scale before export.")
@@ -77,6 +101,8 @@ def inspect_objects(objects, *, require_manifold_geometry=True):
         if not rig.data.bones:
             rig_errors.append(rig.name + ": no bones.")
         for obj in meshes:
+            if obj in verified_rigid_meshes:
+                continue
             modifiers = [m for m in obj.modifiers if m.type == "ARMATURE" and m.object == rig
                          and m.show_viewport and m.show_render and m.use_vertex_groups]
             if not modifiers:
