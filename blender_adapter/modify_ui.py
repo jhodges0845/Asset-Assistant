@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Artist-facing Modify workflow built on the portable inspect/plan/apply contract."""
 
+import json
 from pathlib import Path
 
 import bpy
@@ -187,6 +188,16 @@ class ASSET_ASSISTANT_OT_modify_export_inspection(bpy.types.Operator, ExportHelp
     def execute(self, context):
         root = _character(context)
         try:
+            if root.get("asset_assistant_source") in ("IMPORTED", "ADOPTED"):
+                from . import bl_info
+                from .artist_model_context import build_artist_model_context
+                document = build_artist_model_context(root, context.scene, addon_version=bl_info["version"])
+                Path(self.filepath).write_text(json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n",
+                                               encoding="utf-8")
+                _store_report(context.scene, "EXPORTED",
+                              ["Read-only artist context exported. Use it for advice/manual edits; model change import is not supported."])
+                self.report({"INFO"}, "Read-only artist model context exported.")
+                return {"FINISHED"}
             snapshot = inspect_generated_asset(root)
             Path(self.filepath).write_text(inspection_json(snapshot), encoding="utf-8")
         except (OSError, ValueError, TypeError, RuntimeError, AttributeError) as error:
