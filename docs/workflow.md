@@ -1,52 +1,78 @@
-# Workflow and asset readiness
+# Your first asset
 
-The Asset Assistant sidebar has four workspaces. Generation, rigging, animation
-and validation are explicit actions on the current asset.
+Start in Blender 5.2.1 with the installed add-on. See [installation](../README.md#get-started). Use a disposable scene or a copy of your working file; pre-alpha functionality is still being qualified.
 
-| Workspace | Current behavior |
+## 1. Generate or import
+
+In Object Mode, press **N** in the 3D Viewport and open **Asset Assistant**.
+
+- **Create > Generate:** choose Human, Quadruped, Avian or Box, adjust the dimensions, and click **Generate** followed by the model name. **Advanced Options** exposes additional controls. If the button says **Replace Current with**, it will replace the selected managed asset after a successful build. Save your work or use a clean scene first.
+- **Import Asset File:** select a supported `.blend`, `.glb`, `.gltf` or `.fbx`, review the inspection, choose a specific asset if asked, then **Import This Asset**. For scene work already selected, use **Inspect Selected**. Imported geometry remains artist-owned; unsupported operations can be blocked.
+- To resume an editable Asset Assistant checkpoint, use Blender **File > Open**. Opening a complete `.blend` replaces your current Blender session; save any unsaved work first.
+
+Check **Current Asset** and the **Asset** field before working. Changing Generate inputs does not automatically update existing geometry. Use Modify for intentional changes.
+
+## 2. Modify and add components
+
+In **Create > Modify**, select the asset, choose **Load Current Values**, adjust the available parameters, then **Preview Manual Changes** and **Apply Manual Changes** if the change is suitable. Where a visual preview is offered, examine it before applying.
+
+For optional LLM-assisted editing, **Export Model Context JSON**, **Import Model Change JSON**, **Preview Model Changes**, then **Apply Model Changes** or **Cancel Visual Preview**. Importing or previewing is not applying. Do not share sensitive model information with an external service without permission. See [Model JSON](model-json-roundtrip.md).
+
+**Components** provides Hair, Shirt, Ring / Bracelet and Self-Rigged Accessory where supported, plus **Adopt Selected Mesh**. Adoption explicitly transfers management of the component geometry; removing it later may delete the adopted object. Existing artist materials remain artist-owned. Inspect and back up the mesh before adoption.
+
+You can also model, sculpt, edit weights, rig, materials and Actions directly in Blender. Asset Assistant rechecks ownership and may refuse operations it cannot safely preserve. Never replace or regenerate an artist-edited asset merely to clear a warning. See the [artist-control contract](artist-control-contract.md).
+
+<a id="what-an-asset-needs"></a>
+<a id="provider-behavior"></a>
+
+## 3. Rig and animate (characters only)
+
+In **Animate > Rig & Pose**, select **Add Basic Rig**. The rig uses the current asset's saved dimensions. Existing rigs, incompatible transforms, missing parts or conflicting weights may block automatic rigging.
+
+| Model | Clips |
 | --- | --- |
-| Create | Generate Human, Quadruped, Avian or Box; inspect or Modify an asset. |
-| Animate | Add a rig through Rig & Pose, then generate/select supported clips. |
-| Components | Add, adopt and manage attached components. |
-| Export | Prepare, validate for the selected destination, then export. |
+| Human | Idle, Walk, Run |
+| Quadruped | Idle, Walk, Run |
+| Avian | Idle, Walk, Flight |
+| Box | No rig or animation |
 
-For a Human, follow [Human workflow and code map](human-workflow.md).
+Choose a **Clip** and **Generate** it. Use **Select** to reactivate an existing clip without overwriting its keys. **Motion Pose** and **Play / Pause** help inspect pose and motion. Check foot contact, joint bending, loop transitions and silhouette; generated clips are typically in-place motion, not a complete game controller.
 
-Check **Current Asset** before making changes. Generation sets the target
-automatically. Use the **Asset** field to switch to a different generated root.
-Changing inputs in Generate affects the next generation. Rigging and animation
-use the selected asset's saved parameters.
+See [animation](animation.md), [animation JSON](animation-llm-json.md) and [editable asset and component workflows](editable-asset-workflow.md) for working with your own Actions and components.
 
-Rigging preserves mesh objects and existing edits where the automatic workflow remains valid. Automatic rigging refuses to overwrite an existing rig, conflicting bone groups, missing/renamed generated parts, or incompatible edited per-part transforms. Moving the common generated parent is supported.
+## 4. Static props and LODs
 
-## What an asset needs
+For a static rock, choose Box, adjust dimensions and increase **Rock Shape** in Advanced Options. Skip rigging and animation. In **Export**, select the static asset (or appropriate static meshes), then **Preview Static LODs**. Choose decreasing triangle ratios, inspect the copies and surface deviation, and **Apply** or **Discard Preview**. A minimal cube may correctly refuse a reduced triangle budget.
 
-A static prop does not need bones or animation. A poseable deforming asset needs a skeleton and skin weights. An animated asset also needs animation clips. All need suitable geometry, scale, appearance, and a tested export for the intended destination. No single checklist guarantees quality across every engine.
+When accepted, export the separate levels with **Export Static LOD Bundle** to a new directory. The source is preserved; the bundle is not a complete engine-side switching setup. Implement and visibly check level switching in the destination. See [LOD workflow](lod-workflow.md). Skinned LOD is a separate experimental path, not part of the static workflow.
 
-A material defines surface appearance. Image textures supply details such as color or roughness; UV maps place those images on the surface. A simple flat-color material can be sufficient for a stylized model, so image textures are optional. Blender procedural materials may need baking for portable export.
+<a id="validation-options-and-scope"></a>
 
-Add Missing Materials creates conservative Principled materials only for missing assignments. Existing artist materials are preserved. Providers with generated material intent may supply their own editable base material/texture foundation. Cura STL does not require materials, UVs, rigs or animation.
+## 5. Validate, save and reopen
 
-## Validation options and scope
+Open **Export**, select the asset and **Export To**, then select **Validate For** (Static Asset, Rigged Asset or Animated Asset) as appropriate. Enable **Image Textures Expected** only if the intended appearance requires image files. Materials can be sufficient without textures.
 
-Choose Static Asset, Rigged Asset, or Animated Asset. Enable Image Textures Expected only when the intended appearance requires image maps.
+For game targets, use **Add Missing Materials** if necessary; it fills missing assignments, not existing artist materials. Complex Blender shaders may require baking. Select **Run Validation** and resolve actionable warnings and errors.
 
-- Geometry checks mesh presence, finite coordinates, nonzero face area, and important target-specific topology requirements. It does not detect every self-intersection, shading problem, or artistic topology issue.
-- Rigging checks armature/bone presence, enabled armature modifiers, and deform-weight coverage. It does not certify anatomy or final deformation quality.
-- Animation checks changing unmuted curves, missing targets, non-finite values, Rest Position and zero action influence. It does not certify final motion quality, arbitrary constraint/NLA combinations, or destination playback.
-- Materials checks required assignments and portable shader limitations.
-- Textures checks image references and missing/external data where applicable.
-- UVs checks active finite UV data when textures require it; it does not judge overlap, seams, or texel density.
-- Transforms flags target-relevant transform conditions for review.
+Use **Validate + Save Checkpoint** to save an editable `.blend` copy of the complete working state. Reopen that checkpoint with **File > Open** and verify the asset, shape, components, rig, materials and clips are intact before continuing. A destination export is not a substitute for this editable file.
 
-Validation results in Export are explicit snapshots. Redrawing the UI consumes the latest snapshot rather than repeatedly running expensive inspection. Export execution always performs a fresh safety preflight, so a stale green snapshot cannot authorize an invalid current scene.
+Validation checks geometry, rigging, animation, materials, textures, UVs and transforms as applicable. It does not establish artistic quality, detect every geometry issue or prove destination playback. After edits, rerun validation; export always performs a fresh safety preflight.
 
-## Provider behavior
+## 6. Export to Godot
 
-Human and Quadruped support Idle, Walk and Run. Avian supports Idle, Walk
-and Flight. Box skips rigging and animation. See [clip selection](animation.md)
-for how to switch actions without losing edits.
+Select **Godot** and **GLB (.glb)** under **File Format**, run validation, then **Export Asset** to a new filename. Alternatively choose **Separate glTF (.gltf)** and use an empty folder; keep its binary and texture files together.
 
-Human now uses the provider key `human`. Pre-alpha files using the retired Human identifiers must be regenerated; no Human identity migration is supplied.
+Copy the export into your Godot project using its ordinary asset workflow. Inspect scale, orientation, surfaces/materials, skinning, clip names, movement and loop ends in the destination. For a static LOD bundle, check that only the intended level is visible at each distance.
 
-[Export workflow](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/targets.md) explains formats and destination preparation. [Roadmap](https://github.com/jhodges0845/Asset-Assistant/blob/main/docs/roadmap.md) is the source of truth for active milestone work.
+See [export instructions](targets.md) for target details, the separate print path, and experimental FBX options.
+
+## Known limits
+
+- Current Human, Quadruped and Avian visual/motion work is open; offered clips are not certified motion. Track [Human #412](https://github.com/jhodges0845/Asset-Assistant/issues/412), [Quadruped #413](https://github.com/jhodges0845/Asset-Assistant/issues/413) and [Avian #415](https://github.com/jhodges0845/Asset-Assistant/issues/415).
+- Separate experimental quadruped previews are opt-in neutral/manual-rig paths with no generated clips, Modify or managed export. They do not replace ordinary Quadruped. Experimental prepared Avian scenes have exact supported profiles and runtime requirements; see [Blender reference](blender.md#experimental-prepared-avian-scenes-godot-48-on-windows).
+- Static LOD implementation has prior automated evidence; the full live UI and visible switching acceptance remains open [#399](https://github.com/jhodges0845/Asset-Assistant/issues/399). Skinned LOD remains experimental.
+- The imported asset workflow, JSON workflows and separate glTF path still require their individual manual acceptance checks. See [roadmap](roadmap.md).
+- Human is the current provider key `human`. Retired Human provider identities cannot be migrated automatically; keep originals and regenerate only on a separate copy if appropriate. Older assets otherwise retain their existing geometry; updated defaults appear on newly generated models.
+- Godot is the alpha game-engine focus; Unity/Unreal native certification is Beta scope. Cura STL/print review remains separate and pending. Successful export does not certify the destination.
+
+[Alpha acceptance checklist](alpha-acceptance.md) · [Report an issue](https://github.com/jhodges0845/Asset-Assistant/issues/new?template=bug_report.yml)

@@ -1,5 +1,11 @@
 # Shared anatomy and animation: alpha plan
 
+**Current target scope:** Godot-first alpha (GLB and separate glTF); native
+Unity/Unreal certification deferred to Beta while existing FBX export remains
+experimental. Imported FBX artist workflows, Cura/STL print review, static LOD
+and other existing manual gates remain open. The [roadmap](roadmap.md#current-alpha-scope)
+and [alpha acceptance](alpha-acceptance.md) now summarize the current target scope.
+
 ## Scope decision (2026-11-12)
 
 Skinned LOD completion and acceptance move to the alpha phase by user decision.
@@ -113,7 +119,7 @@ Begin final motion tuning after each provider's anatomy and rest rig are accepte
 ### 6. Alpha candidate and release hardening
 
 - Run full core, Blender, packaged-install and save/reopen checks on the candidate commit.
-- Repeat representative destination checks after the anatomy/animation changes: mesh, scale, materials and clips for advertised engine paths; Cura slicing if included in the release promise.
+- Repeat representative Godot destination checks after the anatomy/animation changes: mesh, scale, materials and clips. Keep Cura/STL slicing as a separate pending print gate. Repeat native Unity/Unreal certification during Beta.
 - Test clean install, disable/re-enable and uninstall; record exact ZIP/commit for manual results.
 - Reconcile stale release audits, supported Blender version, public docs and known limitations. Publish comparison images and short clips showing the actual candidate.
 - Choose consistent version metadata and explicitly configure a GitHub prerelease. Tag/publish only with user approval.
@@ -135,8 +141,9 @@ A gate stays open until the candidate commit and results are recorded.
 - [ ] **Imports and exports:** static and animated .blend/GLB/GLTF, Unity FBX and
   Unreal FBX through inspect/adopt, supported Modify, components, checkpoint and
   re-export. Verify scale, orientation, materials, rig/skin, clip names/timing and
-  failure cleanup. Record actual engine playback and Cura slicing for advertised
-  destinations; importer success alone does not close this gate.
+  failure cleanup. Record actual Godot playback and separate Cura slicing; native Unity/Unreal
+  certification is deferred to Beta, not imported FBX artist workflows.
+  Importer success alone does not close this gate.
 - [ ] **Static LOD pre-alpha acceptance:** verify triangle budgets, silhouette,
   UV/material fidelity, explicit preview/apply/discard, source ownership,
   persistence, export/import, engine level selection and live undo on supported
