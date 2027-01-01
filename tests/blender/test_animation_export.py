@@ -201,6 +201,190 @@ class AnimationExportTests(unittest.TestCase):
         self.assertIs(self.rig.animation_data.action, active)
         self.assertEqual(len(self.rig.animation_data.nla_tracks), 0)
 
+    def _registered_json_action(self):
+        from blender_adapter.animation_json_ui import (_ANIMATION_SCHEMA, _rig_signature,
+                                                       create_action_from_payload, validate_animation_payload)
+        from blender_adapter.animation_records import animation_record
+        add_idle(self.root, self.scene)
+        idle = generated_action(self.root, 'Idle')
+        bone = self.rig.pose.bones['head']
+        payload = {
+            'schema': _ANIMATION_SCHEMA,
+            'target': {'rig_signature': _rig_signature(self.rig)},
+            'clip': {'name': 'JSON Artist Motion', 'fps': self.scene.render.fps / self.scene.render.fps_base,
+                     'looping': True},
+            'keyframes': [
+                {'frame': f, 'bones': {bone.name: {'rotation_quaternion': q, 'location': loc}}}
+                for f, q, loc in [(1, [1, 0, 0, 0], [0, 0, 0]),
+                                  (12, [0.9968017063, 0.079914694, 0, 0], [0.015, 0, 0]),
+                                  (24, [1, 0, 0, 0], [0, 0, 0])]]
+        }
+        action = create_action_from_payload(self.root, self.rig, self.scene,
+                                            validate_animation_payload(payload, self.rig))
+        self.assertTrue(action.use_fake_user)
+        self.assertTrue(animation_record(action).looping)
+        self.assertTrue(all(any(mod.type == 'CYCLES' for mod in curve.modifiers)
+                            for curve in action_curves(action, action.slots[0])))
+        return idle, action
+
+    @staticmethod
+    def _action_snapshot(action):
+        return (action.name, action.use_fake_user, tuple(sorted((k, str(action[k])) for k in action.keys())),
+                tuple((curve.data_path, curve.array_index, curve.mute,
+                       tuple((tuple(key.co), tuple(key.handle_left), tuple(key.handle_right),
+                              key.interpolation) for key in curve.keyframe_points),
+                       tuple(mod.type for mod in curve.modifiers))
+                      for slot in action.slots for curve in action_curves(action, slot)))
+
+    def test_registered_json_artist_action_godot_library_and_restore(self):
+        idle, artist = self._registered_json_action()
+        raw = idle.copy()
+        raw.name = 'Unrelated Unassigned Artist Take'
+        for key in list(raw.keys()):
+            if key.startswith('asset_assistant_'):
+                del raw[key]
+        original_actions = set(bpy.data.actions)
+        snapshots = {action: self._action_snapshot(action) for action in (idle, artist, raw)}
+        rig_data = self.rig.animation_data
+        active_slot = rig_data.action_slot
+        frame_state = (self.scene.frame_start, self.scene.frame_end,
+                       self.scene.frame_current, self.scene.frame_subframe)
+        def pose_snapshot():
+            return tuple((bone.name, bone.rotation_mode, tuple(bone.location), tuple(bone.scale),
+                          tuple(bone.rotation_quaternion), tuple(bone.rotation_euler),
+                          tuple(bone.rotation_axis_angle), tuple(tuple(row) for row in bone.matrix_basis))
+                         for bone in self.rig.pose.bones)
+        pose_before = pose_snapshot()
+        adapter = get_adapter('GODOT', asset_use='ANIMATED')
+        for extension in ('glb', 'gltf'):
+            directory = Path(self.temp.name) / extension
+            directory.mkdir()
+            result = adapter.export(self.root, bpy.context, directory / ('library.' + extension))
+            self.assertTrue(result.success, result.issues)
+            document = (read_glb(result.filepath) if extension == 'glb'
+                        else json.loads(Path(result.filepath).read_text(encoding='utf-8')))
+            clips = document.get('animations', [])
+            self.assertEqual({clip['name'] for clip in clips}, {'Idle', 'JSON Artist Motion'})
+            new = next(clip for clip in clips if clip['name'] == 'JSON Artist Motion')
+            self.assertEqual({channel['target']['path'] for channel in new['channels']}, {'translation', 'rotation'})
+            self.assertAlmostEqual(animation_duration(document, new), 23.0 / self.scene.render.fps, delta=1e-5)
+            self.assertEqual(set(bpy.data.actions), original_actions)
+            self.assertIs(rig_data.action, artist)
+            self.assertEqual(rig_data.action_slot, active_slot)
+            self.assertEqual(len(rig_data.nla_tracks), 0)
+            self.assertEqual(pose_snapshot(), pose_before)
+            self.assertEqual((self.scene.frame_start, self.scene.frame_end,
+                              self.scene.frame_current, self.scene.frame_subframe), frame_state)
+            for action, snapshot in snapshots.items():
+                self.assertEqual(self._action_snapshot(action), snapshot)
+        # Simulate a staging/export failure AFTER a source pose channel has
+        # been touched. This exercises the adapter's real finally path.
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        @contextmanager
+        def interrupted_staging(*args, **kwargs):
+            with _stage_generated_animation_tracks(*args, **kwargs):
+                self.rig.pose.bones['torso'].location.x += 0.25
+                raise RuntimeError("simulated pose-changing exporter failure")
+                yield
+        failed_path = Path(self.temp.name) / 'failed.glb'
+        with patch('blender_adapter.targets._stage_generated_animation_tracks', interrupted_staging):
+            failed = adapter.export(self.root, bpy.context, failed_path)
+        self.assertFalse(failed.success)
+        self.assertFalse(failed_path.exists())
+        self.assertIn('simulated pose-changing exporter failure', ' '.join(issue.message for issue in failed.issues))
+        self.assertEqual(pose_snapshot(), pose_before)
+        self.assertEqual((self.scene.frame_start, self.scene.frame_end,
+                          self.scene.frame_current, self.scene.frame_subframe), frame_state)
+        self.assertIs(rig_data.action, artist)
+        self.assertEqual(rig_data.action_slot, active_slot)
+        self.assertEqual(len(rig_data.nla_tracks), 0)
+        self.assertEqual(set(bpy.data.actions), original_actions)
+        for action, snapshot in snapshots.items():
+            self.assertEqual(self._action_snapshot(action), snapshot)
+        # The reimport exercises the actual Blender glTF importer, not just a JSON parse.
+        before_objects = set(bpy.data.objects)
+        before_actions = set(bpy.data.actions)
+        self.assertEqual(bpy.ops.import_scene.gltf(filepath=str(Path(self.temp.name) / 'gltf' / 'library.gltf')),
+                         {'FINISHED'})
+        imported = set(bpy.data.actions) - before_actions
+        self.assertEqual(len(imported), 2)
+        imported_rigs = [obj for obj in set(bpy.data.objects) - before_objects if obj.type == 'ARMATURE']
+        self.assertEqual(len(imported_rigs), 1)
+        self.assertEqual({track.name for track in imported_rigs[0].animation_data.nla_tracks},
+                         {'Idle', 'JSON Artist Motion'})
+        self.assertEqual(self._action_snapshot(artist), snapshots[artist])
+        self.assertEqual(self._action_snapshot(raw), snapshots[raw])
+
+    def test_registered_artist_staging_failures_preserve_actions(self):
+        from blender_adapter.targets import _registered_godot_library
+        idle, artist = self._registered_json_action()
+        data = self.rig.animation_data
+        slot = data.action_slot
+        all_before = set(bpy.data.actions)
+        before = {action: self._action_snapshot(action) for action in (idle, artist)}
+        library = _registered_godot_library(self.root, can_author=True)
+        self.assertEqual(set(library), {idle, artist})
+        with self.assertRaisesRegex(RuntimeError, 'simulated exporter failure'):
+            with _stage_generated_animation_tracks(self.root, zero_start=True, actions=library):
+                self.assertEqual({track.name for track in data.nla_tracks}, {'Idle', 'JSON Artist Motion'})
+                raise RuntimeError('simulated exporter failure')
+        self.assertEqual(set(bpy.data.actions), all_before)
+        self.assertIs(data.action, artist)
+        self.assertEqual(data.action_slot, slot)
+        self.assertEqual(len(data.nla_tracks), 0)
+        for action, snapshot in before.items():
+            self.assertEqual(self._action_snapshot(action), snapshot)
+        # Reject a newly shared Action and retain every binding.
+        other = bpy.data.objects.new('Unrelated Action Owner', None)
+        self.scene.collection.objects.link(other)
+        other.animation_data_create().action = artist
+        with self.assertRaisesRegex(ValueError, 'shared with another object'):
+            _registered_godot_library(self.root, can_author=True)
+        self.assertIs(other.animation_data.action, artist)
+        self.assertIs(data.action, artist)
+        other.animation_data_clear()
+        old_fps = self.scene.render.fps
+        self.scene.render.fps = old_fps + 1
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'FPS differs'):
+                _registered_godot_library(self.root, can_author=True)
+        finally:
+            self.scene.render.fps = old_fps
+        track = data.nla_tracks.new()
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'Existing NLA'):
+                _registered_godot_library(self.root, can_author=True)
+            self.assertEqual(tuple(data.nla_tracks), (track,))
+        finally:
+            data.nla_tracks.remove(track)
+        self.assertEqual(set(bpy.data.actions), all_before)
+        for action, snapshot in before.items():
+            self.assertEqual(self._action_snapshot(action), snapshot)
+
+    def test_json_artist_clip_checkpoint_survives_inactive(self):
+        from blender_adapter.animation_names_ui import _activate_action
+        from pathlib import Path
+        import subprocess
+        idle, artist = self._registered_json_action()
+        name = artist.name
+        _activate_action(self.root, idle, self.scene)
+        self.assertTrue(artist.use_fake_user)
+        checkpoint = Path(self.temp.name) / 'inactive-artist.blend'
+        self.assertEqual(bpy.ops.wm.save_as_mainfile(filepath=str(checkpoint), copy=True), {'FINISHED'})
+        source = str(Path(__file__).resolve().parents[2])
+        expression = (
+            'import bpy,sys; sys.path.insert(0,' + repr(source) + '); '
+            'from blender_adapter.animation_records import animation_record; '
+            'a=bpy.data.actions[' + repr(name) + ']; '
+            'assert a.use_fake_user and animation_record(a).looping; '
+            'print("INACTIVE_JSON_ARTIST_REOPEN_OK")')
+        result = subprocess.run([bpy.app.binary_path, '--background', '--disable-autoexec', str(checkpoint),
+                                 '--python-exit-code', '1', '--python-expr', expression],
+                                capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('INACTIVE_JSON_ARTIST_REOPEN_OK', result.stdout)
+
     def test_artist_export_name_is_written_to_glb(self):
         self._generate_library()
         action = set_clip_export_name(self.root, 'Walk', 'Sneak')

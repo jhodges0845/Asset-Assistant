@@ -254,10 +254,11 @@ def create_action_from_payload(root, rig, scene, normalized):
                     bone.rotation_euler = transforms['rotation_euler']
                     bone.keyframe_insert('rotation_euler', group=bone.name)
         if normalized['looping']:
-            curves = action.fcurves if hasattr(action, 'fcurves') else ()
-            for curve in curves:
-                if not any(mod.type == 'CYCLES' for mod in curve.modifiers):
-                    curve.modifiers.new('CYCLES')
+            from .animation import action_curves
+            for slot in tuple(action.slots) if hasattr(action, 'slots') else (None,):
+                for curve in action_curves(action, slot):
+                    if not any(mod.type == 'CYCLES' for mod in curve.modifiers):
+                        curve.modifiers.new('CYCLES')
         register_animation_action(
             root,
             action,
@@ -265,7 +266,11 @@ def create_action_from_payload(root, rig, scene, normalized):
             display_name=action.name,
             export_name=action.name,
             fps=normalized['fps'],
+            looping=normalized['looping'],
         )
+        # This workflow creates a new editable Action; keep it when another
+        # managed clip is selected so saving/reopening cannot discard it.
+        action.use_fake_user = True
         scene.frame_start = int(math.floor(normalized['keyframes'][0]['frame']))
         scene.frame_end = int(math.ceil(normalized['keyframes'][-1]['frame']))
         scene.frame_set(scene.frame_start)
