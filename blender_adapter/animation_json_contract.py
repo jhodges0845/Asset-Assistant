@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Self-document the portable LLM animation contract exported by Asset Assistant."""
 
-_REPOSITORY = "https://github.com/jhodges0845/blender-object-generator"
-_DOC_PATH = "docs/animation-json-roundtrip.md"
+_REPOSITORY = "https://github.com/jhodges0845/Asset-Assistant"
+_DOC_PATH = "docs/animation-llm-json.md"
 _CONTEXT_SCHEMA = "asset_assistant.animation_context.v1"
 _ANIMATION_SCHEMA = "asset_assistant.animation.v1"
 
@@ -20,6 +20,24 @@ def enhance_context_payload(payload, addon_version=(0, 9, 0)):
     scene = payload.get("scene") or {}
     fps = float(scene.get("fps") or 24.0)
     example_bone = allowed_bones[0] if allowed_bones else "REPLACE_WITH_EXPORTED_BONE_NAME"
+    asset = payload.get("asset") or {}
+    provider = asset.get("type")
+    # The generated stock Human, Quadruped and Avian recipes all extend their
+    # foot/head anatomy toward +Y. Their authored side labels differ. An
+    # imported or unidentified rig has no guaranteed character heading.
+    stock = asset.get("source") == "GENERATED" and provider in ("human", "quadruped", "avian")
+    forward_axis = "+Y" if stock else "UNKNOWN"
+    right_axis = ("-X" if provider == "human" else "+X") if stock else "UNKNOWN"
+    axis_context = (
+        "Generated asset-local axes before object/root transforms; use the exported rest matrices and named bone sides."
+        if stock else
+        "Imported or unidentified rig: character heading and side axes are not inferred. Use artist direction and the exported rest/reference data."
+    )
+    forward_lean = (
+        "Tilt the torso/hips toward asset-local +Y using the exported rest matrices/reference poses; do not merely translate the character."
+        if stock else
+        "Determine the character heading from the artist direction and exported rest/reference data; do not assume a forward axis or merely translate the character."
+    )
 
     payload["asset_assistant"] = {
         "product": "Asset Assistant",
@@ -32,14 +50,15 @@ def enhance_context_payload(payload, addon_version=(0, 9, 0)):
 
     payload["coordinate_conventions"] = {
         "world_up_axis": "+Z",
-        "character_forward_axis": "-Y",
-        "character_right_axis": "+X",
+        "character_forward_axis": forward_axis,
+        "character_right_axis": right_axis,
+        "character_axis_scope": axis_context,
         "pose_transform_space": "Blender pose-bone local transforms relative to each exported rest pose",
         "location_units": "Blender units using scene.scale_length from this file",
         "euler_units": "radians",
         "quaternion_order": ["w", "x", "y", "z"],
         "axis_angle_order": ["angle_radians", "x", "y", "z"],
-        "important": "Character forward is -Y. Do not infer forward/backward from the screen, camera, or a bone's raw local axes. Use matrix_local/rest data and the reference poses when deciding how a torso should lean.",
+        "important": axis_context + " Do not infer forward/backward from the screen, camera, or a bone's raw local axes.",
     }
 
     payload["authoring_contract"] = {
@@ -58,11 +77,11 @@ def enhance_context_payload(payload, addon_version=(0, 9, 0)):
             "Use the reference_animation as motion/style guidance when present, not as permission to rename bones.",
         ],
         "movement_semantics": {
-            "forward": "toward character -Y",
-            "backward": "toward character +Y",
-            "up": "toward +Z",
-            "right": "toward character +X",
-            "forward_lean": "tilt the torso/hips toward character -Y using the exported rest matrices/reference poses; do not merely translate the character along +Y",
+            "forward": "toward asset-local +Y" if stock else "use the artist-specified heading",
+            "backward": "toward asset-local -Y" if stock else "opposite the artist-specified heading",
+            "up": "world +Z; use rest transforms for bone-local channels",
+            "right": "toward asset-local " + right_axis + " (authored bone-side labels)" if stock else "use the artist-specified side and named bones",
+            "forward_lean": forward_lean,
             "in_place_locomotion": "limbs and body animate while net character/root travel remains near the source position",
         },
         "recommended_user_prompt": "Using this Asset Assistant animation context, create a polished animation matching my artistic description. Return only an importable Asset Assistant animation JSON using the exact exported rig and return schema.",
