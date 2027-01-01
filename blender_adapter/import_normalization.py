@@ -9,6 +9,7 @@ understand importer-specific hierarchies.
 """
 
 from uuid import uuid4
+from math import isfinite
 
 import bpy
 
@@ -22,6 +23,7 @@ _ASSET_ID_KEY = "asset_assistant_asset_id"
 _EXTERNAL_ASSET_KEY = "asset_assistant_external_asset"
 _EXTERNAL_CAPABILITY_KEY = "asset_assistant_external_capability"
 _RIG_ID_KEY = "asset_assistant_rig_id"
+_FBX_FRESH_ACTION_KEY = "asset_assistant_fbx_import_recovered_action"
 
 _ORIGINAL_EXECUTE = None
 
@@ -130,7 +132,109 @@ def _rig_actions(rig):
     return tuple(result)
 
 
-def enroll_imported_working_asset(context, inspection):
+def _fbx_slot_owners(root, rig, *, require_shared_active=False):
+    """Resolve actual bound rig and optional ancestor slots, never by name alone.
+
+    The modern FBX importer can assign one Action to both the sole armature
+    and its imported transform-only EMPTY ancestor. Require exact active slot
+    references and a single unambiguous ancestor owner within this import.
+    """
+    from .asset_structure import base_asset_members
+    data = rig.animation_data
+    action = data.action if data else None
+    slot = getattr(data, "action_slot", None)
+    if action is None or slot is None or slot.target_id_type != "OBJECT":
+        return ()
+    slots = tuple(action.slots)
+    if slot not in slots or len(slots) not in (1, 2) or any(s.target_id_type != "OBJECT" for s in slots):
+        return ()
+    if len(slots) == 1:
+        return ((rig, slot.identifier),)
+    other = next(s for s in slots if s != slot)
+    members = set(base_asset_members(root))
+    ancestors = []
+    candidate = rig.parent
+    while candidate is not None and candidate in members:
+        d = candidate.animation_data
+        a = d.action if d else None
+        sl = getattr(d, "action_slot", None)
+        if (candidate.type == "EMPTY" and a is not None and sl is not None
+                and sl in tuple(a.slots) and sl.target_id_type == "OBJECT"
+                and sl.identifier == other.identifier
+                and {s.identifier for s in a.slots} == {s.identifier for s in slots}
+                and (not require_shared_active or a == action)):
+            ancestors.append(candidate)
+        candidate = candidate.parent
+    if len(ancestors) != 1:
+        return ()
+    return ((rig, slot.identifier), (ancestors[0], other.identifier))
+
+
+def _fbx_slot_signature(action, bindings, *, require_unassigned=False):
+    """Verify slot ownership and supported keyed channels, return exact signature."""
+    from .animation import action_curves
+    from .animation_lifecycle import _assigned_objects
+    if not bindings or any(obj.animation_data and (obj.animation_data.nla_tracks or obj.animation_data.drivers)
+                           for obj, _ in bindings):
+        return None
+    owners = {obj for obj, _ in bindings}
+    assigned = set(_assigned_objects(action))
+    if assigned - owners or (require_unassigned and assigned):
+        return None
+    slots = tuple(action.slots)
+    if len(slots) != len(bindings) or len({s.identifier for s in slots}) != len(slots):
+        return None
+    by_id = {s.identifier: s for s in slots}
+    channels = (("location", 3), ("scale", 3), ("rotation_euler", 3),
+                ("rotation_quaternion", 4), ("rotation_axis_angle", 4))
+    signature = []
+    for obj, identifier in bindings:
+        slot = by_id.get(identifier)
+        if slot is None or slot.target_id_type != "OBJECT" or set(slot.users()) - {obj}:
+            return None
+        if require_unassigned and tuple(slot.users()):
+            return None
+        allowed = dict(channels)
+        bone_paths = {bone.path_from_id(channel): width for bone in obj.pose.bones
+                      for channel, width in channels} if obj.type == "ARMATURE" else {}
+        allowed.update(bone_paths)
+        curves = action_curves(action, slot)
+        if not curves or (bone_paths and not any(c.data_path in bone_paths for c in curves)):
+            return None
+        keys = [(c.data_path, c.array_index) for c in curves]
+        if len(keys) != len(set(keys)) or any(
+                c.data_path not in allowed or not 0 <= c.array_index < allowed[c.data_path]
+                or not len(c.keyframe_points) or any(m.type != "CYCLES" for m in c.modifiers)
+                or any(not isfinite(v) for k in c.keyframe_points
+                       for point in (k.co, k.handle_left, k.handle_right) for v in point)
+                for c in curves):
+            return None
+        signature.append((identifier, tuple(sorted(keys))))
+    return tuple(signature)
+
+
+def _fresh_fbx_rig_actions(root, rig, fresh_actions):
+    """Identify only unambiguous new unbound stacks of this FBX import."""
+    if root.get("asset_assistant_import_source") != "FBX":
+        return ()
+    active = rig.animation_data.action if rig.animation_data else None
+    if active is None or active not in fresh_actions:
+        return ()
+    bindings = _fbx_slot_owners(root, rig, require_shared_active=True)
+    signature = _fbx_slot_signature(active, bindings)
+    if signature is None:
+        return ()
+    from .animation_lifecycle import _assigned_objects
+    if set(_assigned_objects(active)) != {obj for obj, _ in bindings}:
+        return ()
+    linked = set(_rig_actions(rig))
+    return tuple(action for action in fresh_actions
+                 if action not in linked and not has_animation_record(action)
+                 and not action.get("asset_assistant_generated") and action.use_fake_user and action.users == 1
+                 and _fbx_slot_signature(action, bindings, require_unassigned=True) == signature)
+
+
+def enroll_imported_working_asset(context, inspection, *, fresh_actions=()):
     """Make an explicit file import immediately usable across Asset Assistant."""
     if not inspection:
         return None
@@ -142,13 +246,14 @@ def enroll_imported_working_asset(context, inspection):
         raise ValueError("Imported working assets currently support at most one base armature.")
 
     rigs = asset_rigs(root)
+    recovered = _fresh_fbx_rig_actions(root, rigs[0], fresh_actions) if len(rigs) == 1 else ()
     # Only enrollment-owned scalar metadata is transactional. Artist curves,
     # transforms, references and unrelated custom properties are never rewritten.
     keys = (_EXTERNAL_ASSET_KEY, _ASSET_ID_KEY, _EXTERNAL_CAPABILITY_KEY,
             _RIG_ID_KEY, "asset_assistant_source", "coordinate_scale",
             "asset_assistant_animation_record", "asset_assistant_animation_id",
-            "asset_assistant_export_name")
-    touched = [root, *rigs]
+            "asset_assistant_export_name", _FBX_FRESH_ACTION_KEY)
+    touched = [root, *rigs, *recovered]
     for rig in rigs:
         touched.extend(_rig_actions(rig))
     snapshots = {item: {key: item[key] for key in keys if key in item}
@@ -173,7 +278,7 @@ def enroll_imported_working_asset(context, inspection):
                 rig[_RIG_ID_KEY] = uuid4().hex
             fps = float(context.scene.render.fps) / max(float(context.scene.render.fps_base), 1e-9)
             source_reference = str(root.get("asset_assistant_import_source") or "import")
-            for action in _rig_actions(rig):
+            for action in (*_rig_actions(rig), *recovered):
                 if has_animation_record(action) or action.get("asset_assistant_generated"):
                     continue
                 register_animation_action(
@@ -187,6 +292,8 @@ def enroll_imported_working_asset(context, inspection):
                     root_motion=RootMotionIntent.NONE,
                     source_reference=source_reference,
                 )
+                if action in recovered:
+                    action[_FBX_FRESH_ACTION_KEY] = True
                 registered += 1
 
         animation_count = max(int(metrics.get("animations", 0)), registered)
@@ -243,7 +350,12 @@ def install(import_ui):
             inspection = inspect_selected_asset(active)
             if not inspection.get("can_adopt") and inspection.get("status") not in {"READY", "EXTERNAL_READY"}:
                 raise ValueError("Imported file could not be normalized into a usable Asset Assistant asset.")
-            root = enroll_imported_working_asset(context, inspection)
+            # Bind candidates only from the currently imported file and only
+            # when the sole armature itself was created by that same import.
+            rig_candidates = asset_rigs(inspection.get("root"))
+            fresh = tuple(a for a in bpy.data.actions if a not in before) if (
+                len(rig_candidates) == 1 and rig_candidates[0] not in before) else ()
+            root = enroll_imported_working_asset(context, inspection, fresh_actions=fresh)
             if root is None:
                 raise ValueError("Imported file does not contain usable mesh geometry.")
             if not import_ui._import_group(root):

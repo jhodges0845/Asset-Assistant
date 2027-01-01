@@ -44,7 +44,8 @@ def _principled_material(name, base_color, metallic, roughness, base_color_textu
 
 def apply_generated_materials(root, specs):
     """Translate portable provider material specs into editable Blender materials."""
-    by_part = {obj.get('part_name'): obj for obj in asset_objects(root) if obj.type == 'MESH'}
+    from .asset_structure import asset_meshes
+    by_part = {obj.get('part_name'): obj for obj in asset_meshes(root)}
     created = []
     assigned = set()
     for spec in specs:
@@ -90,22 +91,39 @@ def prepare_materials(root):
 
     from .canine_identity import asset_recipe_identity
     asset_recipe_identity(root)
+    from .asset_structure import asset_meshes
     meshes = [obj for obj in asset_objects(root) if obj.type == 'MESH']
-    missing_by_object = {}
-    for obj in meshes:
-        missing = [face.index for face in obj.data.polygons
-                   if face.material_index >= len(obj.material_slots)
-                   or obj.material_slots[face.material_index].material is None]
-        if missing:
-            missing_by_object[obj] = missing
+
+    def missing_faces():
+        missing_by_object = {}
+        for obj in meshes:
+            missing = [face.index for face in obj.data.polygons
+                       if face.material_index >= len(obj.material_slots)
+                       or obj.material_slots[face.material_index].material is None]
+            if missing:
+                missing_by_object[obj] = missing
+        return missing_by_object
+
+    missing_by_object = missing_faces()
     if not missing_by_object:
         return None
 
-    specs = _provider_materials(root)
-    if specs and all(len(indices) == len(obj.data.polygons)
-                     for obj, indices in missing_by_object.items()):
-        created = apply_generated_materials(root, specs)
-        return created[0] if len(created) == 1 else created
+    # Provider recipes assign whole named base parts. Only use a spec if
+    # every part uniquely resolves to a wholly unassigned, unshared base mesh.
+    # A newly attached blank accessory must never cause provider materials to
+    # overwrite existing assigned character parts.
+    by_part = {}
+    for obj in asset_meshes(root):
+        by_part.setdefault(obj.get('part_name'), []).append(obj)
+    eligible = {part for part, objects in by_part.items()
+                if len(objects) == 1 and objects[0] in missing_by_object
+                and len(missing_by_object[objects[0]]) == len(objects[0].data.polygons)
+                and objects[0].data.users == 1}
+    specs = tuple(spec for spec in _provider_materials(root)
+                  if spec.part_names and all(part in eligible for part in spec.part_names))
+    created = list(apply_generated_materials(root, specs)) if specs else []
+    if specs:
+        missing_by_object = missing_faces()
 
     default = None
     for obj, missing in missing_by_object.items():
@@ -117,7 +135,9 @@ def prepare_materials(root):
         obj.data.materials.append(default)
         for face_index in missing:
             obj.data.polygons[face_index].material_index = index
-    return default
+    if default is not None:
+        created.append(default)
+    return created[0] if len(created) == 1 else tuple(created)
 
 
 def material_issues(objects, *, allow_vertex_colors=False):

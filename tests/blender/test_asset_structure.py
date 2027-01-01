@@ -115,3 +115,62 @@ def test_component_owned_rig_does_not_create_false_multi_rig_base_asset():
     assert structure["meshes"] == (body,)
     assert structure["rigs"] == (base_rig,)
     assert structure["animation_count"] == 1
+
+
+def test_imported_component_boundary_requires_registered_attached_subtree_and_excludes_foreign_markers():
+    import json
+    group = "current-import"
+    doc = {"component_id": "ring", "attachment_target": "asset_root"}
+    root = _Object("ImportedRoot", asset_assistant_import_group=group, asset_assistant_import_root=True,
+                   asset_assistant_components=json.dumps([doc]))
+    body = _Object("Body", type="MESH", parent=root, asset_assistant_import_group=group)
+    rig = _Object("Rig", type="ARMATURE", parent=root, asset_assistant_import_group=group)
+    component = _Object("Ring", parent=root, asset_assistant_component_id="ring",
+                        asset_assistant_component_record=json.dumps(doc))
+    ring_mesh = _Object("Ring mesh", type="MESH", parent=component, asset_assistant_component_id="ring")
+    nested_mesh = _Object("Ring nested", type="MESH", parent=ring_mesh, asset_assistant_component_id="ring")
+    unowned = _Object("Unowned nested mesh", type="MESH", parent=component)
+    foreign_child = _Object("Foreign marked mesh", type="MESH", parent=component,
+                            asset_assistant_component_id="ring", asset_assistant_import_group="foreign")
+    false_marker = _Object("Marker only", type="MESH", parent=root, asset_assistant_component_id="ring")
+    other = {"component_id":"unregistered","attachment_target":"asset_root"}
+    unregistered = _Object("Unregistered component", parent=root, asset_assistant_component_id="unregistered",
+                           asset_assistant_component_record=json.dumps(other))
+    arbitrary = _Object("Arbitrary parented object", parent=root)
+    conflicting_nested = _Object("Conflicting nested record", parent=ring_mesh,
+                                 asset_assistant_component_id="ring",
+                                 asset_assistant_component_record=json.dumps(dict(doc,attachment_target="bone:wrong")))
+    universe = (root,body,rig,component,ring_mesh,nested_mesh,unowned,foreign_child,false_marker,unregistered,arbitrary,conflicting_nested)
+    expected = (root,body,rig,component,ring_mesh,nested_mesh)
+    for selected in expected:
+        scope = asset_structure.logical_asset(selected, objects=universe)
+        assert scope["root"] is root and scope["objects"] == expected
+        assert scope["meshes"] == (body,) and scope["rigs"] == (rig,)
+    for selected in (unowned,false_marker,unregistered,arbitrary,conflicting_nested):
+        assert asset_structure.logical_asset(selected, objects=universe)["root"] is selected
+    assert foreign_child not in asset_structure.asset_members(root, objects=universe)
+
+
+def test_imported_component_boundary_rejects_ambiguous_root_and_mismatched_bone_attachment():
+    import json
+    group = "current-import"
+    doc = {"component_id":"ring","attachment_target":"bone:head"}
+    root = _Object("ImportedRoot", asset_assistant_import_group=group, asset_assistant_import_root=True,
+                   asset_assistant_components=json.dumps([doc]))
+    rig = _Object("Rig", type="ARMATURE", parent=root, asset_assistant_import_group=group)
+    ring = _Object("Ring", parent=rig, asset_assistant_component_id="ring",
+                   asset_assistant_component_record=json.dumps(doc))
+    ring.parent_type="BONE"; ring.parent_bone="head"
+    mesh = _Object("Ring mesh", type="MESH", parent=ring, asset_assistant_component_id="ring")
+    universe=(root,rig,ring,mesh)
+    assert asset_structure.asset_members(root,objects=universe)==universe
+    ring.parent_bone="wrong"
+    assert asset_structure.asset_members(root,objects=universe)==(root,rig)
+    ring.parent_bone="head"
+    duplicate = _Object("Duplicate", parent=rig, asset_assistant_component_id="ring",
+                        asset_assistant_component_record=json.dumps(doc))
+    duplicate.parent_type="BONE";duplicate.parent_bone="head"
+    assert asset_structure.asset_members(root,objects=(*universe,duplicate))==(root,rig)
+    # Registry duplicates are also ambiguous even without duplicate objects.
+    root._metadata["asset_assistant_components"]=json.dumps([doc,doc])
+    assert asset_structure.asset_members(root,objects=universe)==(root,rig)

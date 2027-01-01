@@ -76,6 +76,7 @@ class GLBImportRoundTripTests(unittest.TestCase):
         result = get_adapter(target, asset_use="ANIMATED").export(self.root, bpy.context, path)
         self.assertTrue(result.success, result.issues)
 
+        prior_actions = set(bpy.data.actions)
         imported_root = _import_external(str(path), extension, bpy.context)
         imported_clips = [(imported_root, None)]
         report = inspect_selected_asset(imported_root)
@@ -84,6 +85,27 @@ class GLBImportRoundTripTests(unittest.TestCase):
         self.assertGreaterEqual(report["metrics"]["meshes"], 1)
         self.assertEqual(1, report["metrics"]["armatures"])
         self.assertGreaterEqual(report["metrics"]["materials"], 1)
+        if target == "UNITY":
+            # Modern FBX import links the same active Action to an EMPTY and
+            # armature. Counting object references twice is not two clips.
+            # Prove the actual file has Idle and Walk, then perform the same
+            # transaction-scoped enrollment as the normal import operator.
+            from io_scene_fbx import parse_fbx
+            from blender_adapter.animation_lifecycle import managed_actions
+            tree, _ = parse_fbx.parse(str(path))
+            stacks = [node for section in tree.elems if section.id == b"Objects"
+                      for node in section.elems if node.id == b"AnimationStack"]
+            self.assertEqual({node.props[1].split(b"\x00")[0] for node in stacks}, {b"Idle", b"Walk"})
+            fresh = set(bpy.data.actions) - prior_actions
+            self.assertEqual(len(fresh), 2)
+            owners = [o for o in asset_objects(imported_root) if o.animation_data and o.animation_data.action]
+            active = [(o, o.animation_data.action, o.animation_data.action_slot) for o in owners]
+            self.assertEqual(1, len({a.as_pointer() for _, a, _ in active}))
+            self.assertEqual(1, report["metrics"]["animations"])
+            self.assertIs(imported_root, enroll_imported_working_asset(bpy.context, report, fresh_actions=fresh))
+            self.assertEqual(set(managed_actions(imported_root)), fresh)
+            self.assertEqual(active, [(o, o.animation_data.action, o.animation_data.action_slot) for o in owners])
+            report = inspect_selected_asset(imported_root)
         self.assertEqual(0 if target == "UNREAL" else 2, report["metrics"]["animations"])
         if target == "UNREAL":
             for clip in ("Idle", "Walk"):

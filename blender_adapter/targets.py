@@ -58,7 +58,7 @@ def _is_generated_texture(image):
 
 
 @contextmanager
-def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
+def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None, bindings=None):
     """Temporarily stash generated clips as one NLA track each for engine export.
 
     Blender keeps one action active for editing/preview. Engine files need a clip
@@ -78,16 +78,16 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
         yield False
         return
 
-    data = rig.animation_data_create()
-    if data.nla_tracks or data.drivers:
+    owners = tuple(bindings) if bindings else ((rig, None),)
+    data_owners = [(owner.animation_data_create(), identifier) for owner, identifier in owners]
+    if any(data.nla_tracks or data.drivers for data, _ in data_owners):
         raise RuntimeError('Existing NLA tracks or drivers are preserved; prepare them manually before multi-clip export.')
-
-    previous_action = data.action
-    previous_slot = getattr(data, 'action_slot', None)
+    previous = [(data, data.action, getattr(data, 'action_slot', None)) for data, _ in data_owners]
     tracks = []
     copies = []
     try:
-        data.action = None
+        for data, _ in data_owners:
+            data.action = None
         for action in actions:
             clip_name = clip_export_name(action)
             if zero_start:
@@ -107,19 +107,26 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
                 if action.use_frame_range:
                     action.frame_start -= offset
                     action.frame_end -= offset
-            track = data.nla_tracks.new()
-            tracks.append(track)
-            track.name = clip_name
-            track.strips.new(clip_name, int(round(action.frame_range[0])), action)
+            for data, identifier in data_owners:
+                track = data.nla_tracks.new()
+                tracks.append((data, track))
+                track.name = clip_name
+                strip = track.strips.new(clip_name, int(round(action.frame_range[0])), action)
+                if identifier is not None:
+                    slots = tuple(slot for slot in action.slots if slot.identifier == identifier)
+                    if len(slots) != 1:
+                        raise RuntimeError('Recovered FBX Action slot identity changed.')
+                    strip.action_slot = slots[0]
         yield True
     finally:
-        for track in reversed(tracks):
+        for data, track in reversed(tracks):
             data.nla_tracks.remove(track)
+        for data, previous_action, previous_slot in previous:
+            data.action = previous_action
+            if previous_action is not None and previous_slot is not None and hasattr(data, 'action_slot'):
+                data.action_slot = previous_slot
         for action in copies:
             bpy.data.actions.remove(action)
-        data.action = previous_action
-        if previous_action is not None and previous_slot is not None and hasattr(data, 'action_slot'):
-            data.action_slot = previous_slot
 
 
 def _check_fractional_fbx_dependencies(root, scene, actions):
@@ -147,7 +154,10 @@ def _registered_godot_library(root, *, can_author):
     A mixed library must satisfy the qualified isolated authored-key path; never
     silently discard an unsupported registered clip or broadcast unrelated Actions.
     """
-    if root.get("asset_assistant_source") != "GENERATED":
+    generated_root = root.get("asset_assistant_source") == "GENERATED"
+    fbx_root = (root.get("asset_assistant_source") == "IMPORTED"
+                and root.get("asset_assistant_import_source") == "FBX")
+    if not generated_root and not fbx_root:
         return None
     rig = base_asset_rig(root)
     if rig is None:
@@ -159,10 +169,20 @@ def _registered_godot_library(root, *, can_author):
     from .core import AnimationSource
 
     library = exportable_actions(root)
-    artist = tuple(a for a in library if has_animation_record(a)
-                   and animation_record(a).source == AnimationSource.ARTIST)
-    if not artist:
-        return None
+    if fbx_root:
+        from .import_normalization import _FBX_FRESH_ACTION_KEY
+        if not any(action.get(_FBX_FRESH_ACTION_KEY) for action in library):
+            return None
+        if any(not has_animation_record(action) or
+               animation_record(action).source != AnimationSource.IMPORTED or
+               animation_record(action).source_reference != "FBX" for action in library):
+            raise RuntimeError("Mixed recovered FBX and other artist clips require manual export preparation.")
+        artist = library
+    else:
+        artist = tuple(a for a in library if has_animation_record(a)
+                       and animation_record(a).source == AnimationSource.ARTIST)
+        if not artist:
+            return None
     if not can_author:
         raise RuntimeError("Registered artist clips require isolated authored-key glTF export; constraints or drivers must be handled manually.")
     if rig.animation_data and (rig.animation_data.nla_tracks or rig.animation_data.drivers):
@@ -173,14 +193,31 @@ def _registered_godot_library(root, *, can_author):
     if len(set(names)) != len(names):
         raise RuntimeError("Animation export names must be unique for this character.")
     fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
+    channels = (("location", 3), ("scale", 3), ("rotation_euler", 3),
+                ("rotation_quaternion", 4), ("rotation_axis_angle", 4))
     allowed = {bone.path_from_id(channel): width for bone in rig.pose.bones
-               for channel, width in (("location", 3), ("scale", 3), ("rotation_euler", 3),
-                                      ("rotation_quaternion", 4), ("rotation_axis_angle", 4))}
+               for channel, width in channels}
+    if fbx_root:
+        # FBX carries keyed object transforms alongside bone transforms.
+        # These are allowed only for the qualified sole imported rig.
+        allowed.update(channels)
+    bindings = None
+    if fbx_root:
+        from .import_normalization import _fbx_slot_owners, _fbx_slot_signature
+        bindings = _fbx_slot_owners(root, rig)
+        if not bindings or any(owner.animation_data.action not in library for owner, _ in bindings):
+            raise RuntimeError("Recovered FBX clips require their original active rig and optional ancestor slots.")
+        signatures = [_fbx_slot_signature(action, bindings) for action in artist]
+        if not signatures or signatures[0] is None or any(sig != signatures[0] for sig in signatures):
+            raise RuntimeError("Recovered FBX clip slots, channels or ownership changed; prepare them manually.")
     for action in artist:
-        _require_exclusive_rig_use(root, action)
+        if not fbx_root:
+            _require_exclusive_rig_use(root, action)
         record = animation_record(action)
         if abs(float(record.fps) - fps) > 1e-6:
             raise RuntimeError("Registered artist clip FPS differs from scene FPS; select a matching timebase before export.")
+        if fbx_root:
+            continue  # exact same-import slot/curve validation above
         slots = tuple(action.slots) if hasattr(action, "slots") else ()
         if len(slots) != 1 or slots[0].target_id_type != "OBJECT":
             raise RuntimeError("Registered artist export requires one unambiguous object Action slot.")
@@ -226,17 +263,27 @@ def _export_gltf(options, root):
     imported_keys = explicit_merge and can_author and bool(animated) and all(
         has_unchanged_import_stash(obj) for obj in animated)
     library = _registered_godot_library(root, can_author=can_author)
+    bindings = None
+    if (library is not None and root.get("asset_assistant_source") == "IMPORTED"
+            and root.get("asset_assistant_import_source") == "FBX"):
+        from .import_normalization import _fbx_slot_owners
+        bindings = _fbx_slot_owners(root, base_asset_rig(root))
     # Sparse artist clips do not key every bone. The exporter evaluates other
     # clips in the staged library, and merely restoring the active Action can
     # leave unrelated unkeyed pose channels changed. Capture raw channel values
     # instead of decomposing matrices so the editable pose survives exactly.
     pose = ()
     if library is not None:
-        pose = tuple((bone, bone.rotation_mode, bone.location.copy(), bone.scale.copy(),
-                      bone.rotation_quaternion.copy(), bone.rotation_euler.copy(),
-                      tuple(bone.rotation_axis_angle)) for bone in base_asset_rig(root).pose.bones)
+        rig = base_asset_rig(root)
+        owners = tuple(rig.pose.bones)
+        if (root.get("asset_assistant_source") == "IMPORTED"
+                and root.get("asset_assistant_import_source") == "FBX"):
+            owners = (*(owner for owner, _ in bindings), *owners)
+        pose = tuple((owner, owner.rotation_mode, owner.location.copy(), owner.scale.copy(),
+                      owner.rotation_quaternion.copy(), owner.rotation_euler.copy(),
+                      tuple(owner.rotation_axis_angle)) for owner in owners)
     try:
-        with _stage_generated_animation_tracks(root, zero_start=can_author, actions=library) as staged:
+        with _stage_generated_animation_tracks(root, zero_start=can_author, actions=library, bindings=bindings) as staged:
             if 'export_animation_mode' in properties:
                 authored = staged and can_author
                 options['export_animation_mode'] = 'ACTIONS' if authored or not staged else 'NLA_TRACKS'
@@ -313,6 +360,33 @@ class BlenderOutputAdapter:
         def add(code, status, message):
             issues.append(ValidationIssue(code, status, message))
 
+        verified_rigid_meshes = []
+        if root.get("asset_assistant_components"):
+            from .components import component_records, inspect_component
+            from .core import AttachmentMode, RigBinding
+            imported_boundary = bool(root.get("asset_assistant_import_group"))
+            try:
+                for record in component_records(root):
+                    rigid = (record.attachment_mode == AttachmentMode.RIGID
+                             and record.rig_binding == RigBinding.NONE and not record.owns_rig)
+                    if not imported_boundary and not rigid:
+                        continue
+                    inspect_component(root, record.component_id)
+                    component_roots = [obj for obj in objects
+                                       if obj.get("asset_assistant_component_id") == record.component_id
+                                       and obj.get("asset_assistant_component_record") is not None]
+                    if len(component_roots) != 1:
+                        add("export_scope", "ERROR", "Registered component attachment is missing or ambiguous; preserve and repair its ownership before export.")
+                    elif rigid:
+                        for obj in objects:
+                            if obj.type == "MESH" and obj.get("asset_assistant_component_id") == record.component_id:
+                                if any(modifier.type == "ARMATURE" for modifier in obj.modifiers):
+                                    add("export_scope", "ERROR", obj.name + ": rigid component has an unexpected armature modifier; preserve and repair its ownership before export.")
+                                else:
+                                    verified_rigid_meshes.append(obj)
+            except (ValueError, TypeError, AttributeError) as error:
+                add("export_scope", "ERROR", "Registered component attachment is invalid: " + str(error))
+
         if context.mode != "OBJECT":
             add("blender_mode", "ERROR", "Switch to Object Mode before export.")
         for obj in objects:
@@ -354,7 +428,12 @@ class BlenderOutputAdapter:
         if self.target_key == "GODOT" and context.scene.unit_settings.scale_length != 1.0:
             add("export_units", "ERROR", "Export currently requires scene unit scale 1.0; review asset dimensions before changing units. No automatic rescaling is performed.")
         try:
-            issues[:0] = validate_for_target(self.inspect(objects, context), self.profile)
+            snapshot = (inspect_objects(objects, require_manifold_geometry=self.profile.require_manifold_geometry,
+                                        verified_rigid_meshes=verified_rigid_meshes,
+                                        allow_untextured_rigid_without_uv=not self.profile.require_textures)
+                        if verified_rigid_meshes and self.target_key != "CURA"
+                        else self.inspect(objects, context))
+            issues[:0] = validate_for_target(snapshot, self.profile)
         except (AttributeError, ValueError, RuntimeError) as exc:
             add("export_inspection", "ERROR", "Could not inspect this Blender asset: " + str(exc))
         if self.target_key != 'CURA':
