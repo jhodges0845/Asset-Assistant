@@ -59,6 +59,14 @@ the project's pose tolerance. See the [tested import settings and playback
 comparison](avian-review.md#godot-48-editor-playback-december-30) before
 evaluating motion. The high-density review settings increase memory use.
 
+### Where GLB and separate glTF fit
+
+- **Game engines and sharing:** GLB is convenient for one portable asset file. Godot remains Asset Assistant's first alpha game-engine target.
+- **Web/WebGL:** [Three.js GLTFLoader](https://threejs.org/docs/pages/GLTFLoader.html) and [Babylon.js's glTF loader](https://doc.babylonjs.com/features/featuresDeepDive/importers/glTF) support glTF assets. With separate glTF, serve the referenced binary and image files at their expected relative URLs.
+- **DCC/interchange:** [Blender's glTF importer/exporter](https://docs.blender.org/manual/en/5.2/addons/scene_gltf2.html) supports separate files for workflows that need to inspect or replace external images. Keep the `.gltf`, `.bin` and images together; retain the editable `.blend` as your working source.
+
+These links describe ecosystem format support, not Asset Assistant certification of those tools. Check materials, skinning, animation and scale in the intended destination.
+
 ### Unity
 
 *Experimental until Beta certification.*
