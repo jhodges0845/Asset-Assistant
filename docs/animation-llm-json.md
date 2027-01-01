@@ -14,7 +14,7 @@ The workflow is:
 
 The source clip is never overwritten by this workflow.
 
-Imported FBX clips that share one Action across an animated ancestor and rig can be played, paused and selected with both original Action slots synchronized. Their animation JSON context is read-only: the current bone-only return schema cannot author both owners. Use Blender for creating, duplicating, deleting or editing these multi-owner Actions; Asset Assistant refuses unsupported automatic changes rather than separating the source slots.
+Imported FBX clips and unchanged GLB/glTF importer stashes that share one Action across an animated ancestor and rig can be played, paused and selected with both original Action slots synchronized. Altered or ambiguous NLA arrangements, including native .blend shared Actions without qualified importer ownership, require manual Blender preparation. Their animation JSON context is read-only: the current bone-only return schema cannot author both owners. Use Blender for creating, duplicating, deleting or editing these multi-owner Actions; Asset Assistant refuses unsupported automatic changes rather than separating the source slots.
 
 ## Returned animation schema
 
