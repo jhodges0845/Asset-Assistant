@@ -118,7 +118,7 @@ def build_context_payload(root, rig, scene):
         })
     if action is not None:
         frames = _action_key_frames(action)
-        current = scene.frame_current
+        current = (scene.frame_current, scene.frame_subframe)
         samples = []
         try:
             for frame in frames:
@@ -129,11 +129,22 @@ def build_context_payload(root, rig, scene):
                     'bones': {bone.name: _pose_payload(bone) for bone in rig.pose.bones},
                 })
         finally:
-            scene.frame_set(current)
+            scene.frame_set(current[0], subframe=current[1])
+        from .animation_records import has_animation_record, animation_record, animation_loop_intent
+        record = animation_record(action) if has_animation_record(action) else None
+        reference_fps = float(record.fps) if record is not None else fps
+        start, end = (float(value) for value in action.frame_range)
         payload['reference_animation'] = {
             'name': action.name,
-            'frame_start': float(action.frame_range[0]),
-            'frame_end': float(action.frame_range[1]),
+            'display_name': record.display_name if record is not None else action.name,
+            'frame_start': start,
+            'frame_end': end,
+            'fps': reference_fps,
+            'fps_basis': 'registered_clip' if record is not None else 'scene_playback',
+            'duration_seconds': max(0.0, end - start) / reference_fps,
+            # Unregistered artist clips do not carry an authoritative loop
+            # intent. Do not guess one merely from the sampled poses.
+            'looping': animation_loop_intent(action),
             'key_pose_samples': samples,
         }
     return payload
@@ -151,7 +162,9 @@ def _finite_number(value, label):
 def validate_animation_payload(payload, rig):
     if not isinstance(payload, dict) or payload.get('schema') != _ANIMATION_SCHEMA:
         raise ValueError('Expected schema ' + _ANIMATION_SCHEMA + '.')
-    target = payload.get('target') or {}
+    target = payload.get('target')
+    if not isinstance(target, dict):
+        raise ValueError('Animation JSON requires a target object with the exported rig signature.')
     from .canine_identity import asset_recipe_identity
     identity = asset_recipe_identity(rig.parent)
     from .core import is_canine_preview_identity
@@ -160,8 +173,10 @@ def validate_animation_payload(payload, rig):
     if 'recipe_identity' in target and (
             not isinstance(target['recipe_identity'], str) or target['recipe_identity'] != identity):
         raise ValueError('Animation JSON recipe identity does not match the generated rig')
-    signature = str(target.get('rig_signature') or '')
-    if signature and signature != _rig_signature(rig):
+    signature = target.get('rig_signature')
+    if not isinstance(signature, str) or not signature:
+        raise ValueError('Animation JSON requires the exact nonempty exported rig signature.')
+    if signature != _rig_signature(rig):
         raise ValueError('Animation JSON targets a different rig; retargeting is not performed automatically.')
     clip = payload.get('clip')
     if not isinstance(clip, dict):
