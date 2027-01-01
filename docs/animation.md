@@ -49,13 +49,13 @@ Blender adapter creates a separate action for each clip.
 
 ## Export behavior
 
-Animated engine export treats Asset Assistant-generated actions as a clip library, but packaging is destination-specific.
+Animated engine export treats Asset Assistant-generated actions as a clip library, but packaging is destination-specific. Godot is the alpha game-engine focus. Unity and Unreal FBX remain experimental engine paths until native Beta certification. See [target scope](targets.md).
 
 Godot GLB/glTF exports the generated clip library through Actions mode. Unity FBX also keeps the generated clips together in one FBX as separate animation stacks; `bake_anim_use_all_actions` remains disabled so unrelated compatible actions are not broadcast into the export.
 
 Unreal uses a different packaging strategy because its skeletal-animation import workflow is more reliable with one animation per FBX. Choosing an Unreal output such as `Human_Unreal.fbx` creates the main skeletal mesh/skeleton/material FBX plus adjacent clip files such as `Human_Unreal_Idle.fbx`, `Human_Unreal_Walk.fbx`, and `Human_Unreal_Run.fbx` when those generated clips exist. The same naming logic applies to provider-specific clips such as Avian `Flight`.
 
-For Unreal 5.8 Interchange compatibility, each animation sidecar retains the recognizable skinned mesh + armature hierarchy while activating exactly one generated action. Texture embedding is disabled for the sidecars. In Unreal, import the main FBX first, then import each sidecar with **Import Only Animations** against the skeleton created by the model import. That destination workflow creates the animation sequences without duplicating the render asset, while giving Interchange enough hierarchy to classify the FBX correctly. Unity's working multi-clip FBX behavior is intentionally unchanged.
+For Unreal 5.8 Interchange compatibility, each animation sidecar retains the recognizable skinned mesh + armature hierarchy while activating exactly one generated action. The current exporter embeds sidecar textures so temporary staging can be cleaned up. In Unreal, import the main FBX first, then import each sidecar with **Import Only Animations** against the skeleton created by the model import. That destination workflow creates the animation sequences without duplicating the render asset, while giving Interchange enough hierarchy to classify the FBX correctly. Unity's working multi-clip FBX behavior is intentionally unchanged.
 
 All temporary selection, active-action, playback-range, and export state is restored after export. Existing artist NLA tracks and drivers remain preservation boundaries rather than being silently reorganized.
 

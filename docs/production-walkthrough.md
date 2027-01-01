@@ -1,6 +1,6 @@
 # Blender 5.2.1 production walkthrough
 
-Use this checklist for the final hands-on validation before an alpha/release decision. Run it from a clean install of the packaged Asset Assistant add-on in Blender 5.2.1. Record any failure with the exact workflow stage and visible message; do not work around silent data loss.
+This is the detailed supplement to the [single alpha acceptance session](alpha-acceptance.md), not a second required first-use guide. Use its component, adoption and persistence cases when exercising the corresponding acceptance rows on a clean packaged install. Record failures with the exact stage and visible message; do not work around silent data loss. Godot is the alpha game-engine target. Unity and Unreal FBX paths remain experimental until native Beta certification; Cura/STL review is a separate pending print gate.
 
 ## 1. Clean packaged install
 
@@ -76,21 +76,21 @@ Expected: the reopened file is immediately usable; no regeneration is required.
 
 Run fresh target validation before each export.
 
-### Godot
+### Godot (alpha game-engine gate)
 
-1. Export GLB.
-2. Import into Godot.
+1. Export GLB, then separately exercise Separate glTF and keep its sidecars together.
+2. Import both into Godot.
 3. Confirm the model appears correctly and Idle/Walk/Run are present and playable.
 4. Check the gauntlet remains attached; inspect its independent animation data if the target workflow exposes it.
 
-### Unity
+### Unity (Beta native certification; experimental FBX)
 
 1. Export FBX.
 2. Import into Unity.
 3. Confirm geometry/material/rig and Idle/Walk/Run are available.
 4. Confirm adding the self-rigged gauntlet did not remove the Human clip library.
 
-### Unreal
+### Unreal (Beta native certification; experimental FBX)
 
 1. Export the Unreal bundle.
 2. Import the model/skeleton FBX.
@@ -98,13 +98,13 @@ Run fresh target validation before each export.
 4. Confirm Idle/Walk/Run play correctly.
 5. Confirm the self-rigged component did not prevent model or clip export.
 
-Expected: every destination gets the current saved state and the Human's clip library remains intact even with a component-owned armature present.
+Expected for the applicable target under review: the destination gets the current saved state and the Human's clip library remains intact even with a component-owned armature present. Native Unity/Unreal evidence is deferred to Beta, not counted as an alpha pass.
 
-## 8. Cura / physical-print review
+## 8. Cura / physical-print review (separate pending gate)
 
 1. Use a representative Human pose.
 2. Validate for Cura.
-3. Export STL (and 3MF if/when exposed by the current UI).
+3. Export STL for a representative Human pose and a static prop.
 4. Open the output in Cura and inspect connected-solid warnings, scale, wall thickness, supports and repair messages.
 
 Expected: Asset Assistant reports geometry that still requires print preparation instead of silently producing a misleading "ready" result. A real Cura slicing review remains human-required evidence.

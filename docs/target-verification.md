@@ -1,5 +1,10 @@
 # Target verification record
 
+> Historical, version-specific engine and print evidence. The current pre-alpha
+> candidate still requires Godot destination acceptance and separate Cura/STL
+> review. Native Unity and Unreal certification is deferred to Beta; the FBX
+> paths remain experimental. See [current acceptance](alpha-acceptance.md).
+
 ## Basic manual checks recorded September 2026
 
 These are destination observations reported by the user and complemented by automated Blender tests; they do not imply broad production certification beyond the checks recorded here.

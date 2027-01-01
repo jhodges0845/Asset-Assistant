@@ -2,7 +2,9 @@
 
 Current evidence: [workflow and UI/UX audit](workflow-acceptance-audit.md). Earlier checkpoints below are historical or incomplete; unchecked items are not evidence of missing implementation, and passing tests are not live UI approval.
 
-This document is the current manual and product-readiness gate for Asset Assistant before a production/public-alpha decision. Passing automated CI is necessary but is not sufficient. The installed Blender UI and artist workflow must be exercised end to end.
+This document is the detailed manual and product-readiness checklist. For the consolidated alpha session, use [alpha acceptance](alpha-acceptance.md). Passing automated CI is necessary but is not sufficient. The installed Blender UI and artist workflow must be exercised end to end.
+
+**Current scope:** Godot is the alpha game-engine target (GLB and separate glTF). Unity/Unreal FBX remain experimental; native destination certification is deferred to Beta, while the imported FBX artist matrix remains part of pre-alpha. Cura/STL slicing remains a separate pending print gate. Skinned LOD is experimental outside static LOD acceptance. Earlier broader production rows are not additional native Unity/Unreal alpha prerequisites.
 
 Required implementation and acceptance milestones are tracked in the [release roadmap](shared-anatomy-alpha-plan.md#required-workflow-release-gates-2026-10-24), including LOD implementation and live UI/UX. These gates must not be inferred complete from the historical checklist below.
 
@@ -38,7 +40,7 @@ The Box provider is the required first static semantic proof:
 - [ ] Use the semantic layer to turn the box into a recognizable rock/stone prop.
 - [ ] Confirm the resulting object remains directly editable in Blender.
 - [ ] Confirm static validation succeeds without requiring rig or animation state.
-- [ ] Confirm the rock exports successfully to each applicable static target.
+- [ ] Confirm the rock exports successfully to the current applicable alpha targets; native Unity/Unreal certification follows in Beta.
 - [ ] Confirm editable checkpoint save/reopen preserves the result.
 
 This proof should demonstrate that semantic editing is useful beyond characters and does not assume a rigged workflow.
@@ -145,7 +147,7 @@ Static assets are first-class assets, not degraded characters.
 - [ ] Add optional components where appropriate.
 - [ ] Validate without rig/animation requirements.
 - [ ] Save/reopen editable checkpoint.
-- [ ] Export to Godot/Unity/Unreal static-compatible output where applicable.
+- [ ] Export to Godot static-compatible output. Unity/Unreal native certification follows in Beta.
 - [ ] Export to STL/Cura.
 - [ ] Import a static GLB/FBX/`.blend` and repeat the applicable workflow.
 

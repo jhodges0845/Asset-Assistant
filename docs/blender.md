@@ -2,21 +2,12 @@
 
 ## Install and use
 
-Blender 5.2.1 is the supported runtime. Build `dist/asset_assistant.zip` with
-`python -m scripts.build_blender_addon`; Blender supplies its own Python runtime.
+Blender 5.2.1 is the supported runtime. Start with the [installation instructions](../README.md#get-started) and [first asset walkthrough](workflow.md).
+Blender supplies its own Python runtime; no pip installation is needed inside it.
 
-1. In Edit > Preferences > Add-ons, choose Install from Disk and select the ZIP.
-2. Enable Asset Assistant. In the 3D Viewport, press N and open Asset Assistant.
-3. In Object Mode, open Create and choose Human, Quadruped, Avian or Box.
-4. Generate an asset. If a current asset is selected, the Replace button identifies
-   that action explicitly; preserve artist work before replacing it.
-5. For Human, open Animate > Rig & Pose > Add Basic Rig, then generate a clip.
-6. Use Components for attachments and Export for preparation, validation and export.
-
-Human is one connected mesh with a deforming rig. The provider supplies geometry,
-rigging and animation through the shared adapter. There is no separate static
-Human model option. Inputs affect explicit generation/Modify actions, not live
-procedural changes to artist geometry. See [Human workflow](human-workflow.md).
+Human is one connected mesh with a deforming rig. Inputs affect explicit
+generation or Modify actions, not live procedural changes to artist geometry.
+See [Human workflow](human-workflow.md).
 
 The separate **Revised Experimental Preview** option in Create offers three
 fixed quadruped body presets: Standard, Tall and Compact. These are opt-in
@@ -45,8 +36,9 @@ Build or download `dist/asset_assistant.zip`, install it, then enable **Asset As
 The release archive is named `asset_assistant.zip`, but the internal Blender module
 ID intentionally remains `humanoid_blender` for compatibility with earlier installs
 and saved workflows. Existing `humanoid.*` operator IDs and saved
-`scene.humanoid_settings` data are also retained. Existing generated models are
-preserved and older generator metadata remains recognized.
+`scene.humanoid_settings` data are also retained. Existing generated geometry is preserved. Retired Human provider identities
+are not automatically migrated; keep originals and regenerate only on a separate
+copy if needed.
 
 Use the [workspace guide](workflow.md) for Create, Animate, Components and
 Export. The [animation guide](animation.md) covers clip selection and playback.
