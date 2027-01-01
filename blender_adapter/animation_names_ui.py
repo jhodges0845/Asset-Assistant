@@ -7,9 +7,10 @@ from bpy.props import EnumProperty, StringProperty
 
 from .animation import add_flight, add_idle, add_locomotion, add_run, clip_export_name, generated_action, set_clip_export_name
 from .animation_lifecycle import exportable_actions, register_animation_action, remove_animation
-from .animation_records import animation_record, has_animation_record
+from .animation_records import (animation_record, has_animation_record, animation_loop_intent,
+                                _LOOP_INTENT_UNKNOWN_KEY)
 from .asset_structure import asset_rigs
-from .core import AnimationSource
+from .core import AnimationSource, RootMotionIntent
 from .workflow import find_character, provider_for
 from .canine_identity import asset_recipe_identity
 
@@ -123,6 +124,8 @@ def _duplicate_action(root, action, scene):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
     asset_recipe_identity(root)
+    source_record = animation_record(action) if has_animation_record(action) else None
+    looping = animation_loop_intent(action)
     duplicate = action.copy()
     duplicate.name = action.name + ' Copy'
     for key in tuple(duplicate.keys()):
@@ -134,8 +137,17 @@ def _duplicate_action(root, action, scene):
         source=AnimationSource.ARTIST,
         display_name=duplicate.name,
         export_name=duplicate.name,
-        fps=scene.render.fps / max(scene.render.fps_base, 0.0001),
+        fps=(source_record.fps if source_record is not None
+             else scene.render.fps / max(scene.render.fps_base, 0.0001)),
+        looping=looping if looping is not None else False,
+        root_motion=source_record.root_motion if source_record is not None else RootMotionIntent.NONE,
+        source_reference=source_record.source_reference if source_record is not None else None,
     )
+    # The portable record uses a boolean default, but a legacy source may
+    # have no authoritative loop intent. Keep that distinction in this copy.
+    if looping is None:
+        duplicate[_LOOP_INTENT_UNKNOWN_KEY] = True
+    duplicate.use_fake_user = True
     _activate_action(root, duplicate, scene)
     return duplicate
 
