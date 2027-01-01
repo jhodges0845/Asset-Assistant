@@ -78,6 +78,34 @@ def _two_owner_fbx_bindings(root, action=None):
     return bindings
 
 
+def _two_owner_import_bindings(root, action=None):
+    """Resolve qualified shared FBX or unchanged glTF importer-stash owners."""
+    if root.get('asset_assistant_source') != 'IMPORTED':
+        return None
+    source = root.get('asset_assistant_import_source')
+    if source == 'FBX':
+        return _two_owner_fbx_bindings(root, action)
+    if source not in ('GLB', 'GLTF', 'BLEND'):
+        return None
+    from .gltf_import_stash import verified_two_owner_bindings
+    library = tuple(exportable_actions(root))
+    rig = _rig(root)
+    active = rig.animation_data.action if rig.animation_data else None
+    if not any(len(getattr(a, 'slots', ())) > 1 for a in library) and not (
+            active and len(getattr(active, 'slots', ())) > 1):
+        return None
+    if source == 'BLEND':
+        raise ValueError('Native .blend shared Action slots require manual Blender editing; existing owner bindings are preserved.')
+    if (not library or any(not has_animation_record(a) or animation_record(a).source != AnimationSource.IMPORTED
+                           or animation_record(a).source_reference != source for a in library)
+            or (action is not None and action not in library)):
+        raise ValueError('Choose an enrolled multi-owner glTF clip; unrelated clips require manual editing.')
+    bindings = verified_two_owner_bindings(root, rig, library, action)
+    if bindings is None:
+        raise ValueError('Multi-owner glTF clip requires unchanged, unambiguous importer NLA stashes; prepare it manually.')
+    return bindings
+
+
 def _set_clip_frame(scene, action):
     start, end = action.frame_range
     scene.frame_start = int(math.floor(start))
@@ -88,15 +116,16 @@ def _set_clip_frame(scene, action):
 def _activate_action(root, action, scene):
     asset_recipe_identity(root)
     rig = _rig(root)
-    bindings = _two_owner_fbx_bindings(root, action)
+    bindings = _two_owner_import_bindings(root, action)
     if bindings is None:
         rig.animation_data_create()
         rig.animation_data.action = action
         _set_clip_frame(scene, action)
         return rig
 
-    previous = [(obj.animation_data, obj.animation_data.action, obj.animation_data.action_slot)
-                for obj, _ in bindings]
+    settings = ('use_nla', 'action_blend_type', 'action_extrapolation', 'action_influence')
+    previous = [(obj.animation_data, obj.animation_data.action, obj.animation_data.action_slot,
+                 {key: getattr(obj.animation_data, key) for key in settings}) for obj, _ in bindings]
     owners = (*(obj for obj, _ in bindings), *rig.pose.bones)
     channels = [(owner, owner.rotation_mode, owner.location.copy(), owner.scale.copy(),
                  owner.rotation_quaternion.copy(), owner.rotation_euler.copy(), tuple(owner.rotation_axis_angle))
@@ -108,11 +137,18 @@ def _activate_action(root, action, scene):
             data = obj.animation_data
             data.action = action
             data.action_slot = slot
+        if root.get('asset_assistant_import_source') in ('GLB', 'GLTF'):
+            from .gltf_import_stash import has_unchanged_import_stash
+            if not all(has_unchanged_import_stash(obj) for obj, _ in bindings):
+                raise RuntimeError('Imported glTF NLA provenance changed during activation.')
         _set_clip_frame(scene, action)
     except Exception:
-        for data, prior_action, prior_slot in previous:
+        for data, prior_action, prior_slot, prior_settings in previous:
             data.action = prior_action
-            data.action_slot = prior_slot
+            if prior_action is not None and prior_slot is not None:
+                data.action_slot = prior_slot
+            for key, value in prior_settings.items():
+                setattr(data, key, value)
         scene.frame_start, scene.frame_end = frame[:2]
         try:
             scene.frame_set(frame[2], subframe=frame[3])
@@ -131,7 +167,7 @@ def _activate_action(root, action, scene):
 def _is_active_action(root, action):
     try:
         rig = _rig(root)
-        bindings = _two_owner_fbx_bindings(root, action)
+        bindings = _two_owner_import_bindings(root, action)
         if bindings is not None:
             return all(o.animation_data.action == action and o.animation_data.action_slot is not None
                        and o.animation_data.action_slot.identifier == identifier for o, identifier in bindings)
@@ -153,7 +189,7 @@ def _stop_playback(context):
 
 def _prepare_action_edit(root, action, context):
     asset_recipe_identity(root)
-    _two_owner_fbx_bindings(root, action)  # validate before stopping existing playback
+    _two_owner_import_bindings(root, action)  # validate before stopping existing playback
     _stop_playback(context)
     rig = _activate_action(root, action, context.scene)
     if context.mode != 'OBJECT':
@@ -174,8 +210,8 @@ def _remove_action(root, action, animation_id=''):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
     asset_recipe_identity(root)
-    if _two_owner_fbx_bindings(root, action) is not None:
-        raise ValueError('Two-owner FBX Actions are preserved; manage or delete them manually in Blender.')
+    if _two_owner_import_bindings(root, action) is not None:
+        raise ValueError('Two-owner imported Actions are preserved; manage or delete them manually in Blender.')
     if has_animation_record(action):
         record = animation_record(action)
         if animation_id and record.animation_id != animation_id:
@@ -196,8 +232,8 @@ def _duplicate_action(root, action, scene):
     if root is None or action is None:
         raise ValueError('Choose a valid asset and animation clip first.')
     asset_recipe_identity(root)
-    if _two_owner_fbx_bindings(root, action) is not None:
-        raise ValueError('Two-owner FBX Action duplication requires manual Blender editing.')
+    if _two_owner_import_bindings(root, action) is not None:
+        raise ValueError('Two-owner imported Action duplication requires manual Blender editing.')
     source_record = animation_record(action) if has_animation_record(action) else None
     looping = animation_loop_intent(action)
     duplicate = action.copy()
@@ -270,7 +306,7 @@ class ASSET_ASSISTANT_OT_preview_animation_clip(bpy.types.Operator):
             _stop_playback(context)
             return {'FINISHED'}
         try:
-            _two_owner_fbx_bindings(root, action)  # refuse before changing playback state
+            _two_owner_import_bindings(root, action)  # refuse before changing playback state
             _stop_playback(context)
             _activate_action(root, action, context.scene)
             bpy.ops.screen.animation_play()
@@ -353,8 +389,8 @@ class ASSET_ASSISTANT_OT_new_animation_clip(bpy.types.Operator):
         if root is None:
             return {'CANCELLED'}
         try:
-            if _two_owner_fbx_bindings(root) is not None:
-                raise ValueError('Creating additional clips on two-owner FBX assets requires manual Blender editing.')
+            if _two_owner_import_bindings(root) is not None:
+                raise ValueError('Creating additional clips on two-owner imported assets requires manual Blender editing.')
             if self.template == 'IDLE':
                 action, _ = add_idle(root, context.scene)
             elif self.template == 'WALK':

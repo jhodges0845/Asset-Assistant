@@ -77,13 +77,14 @@ def _pose_payload(bone):
 
 
 def _two_owner_json_restriction(root):
-    from .animation_names_ui import _two_owner_fbx_bindings
+    from .animation_names_ui import _two_owner_import_bindings
     try:
-        if _two_owner_fbx_bindings(root) is None:
+        if _two_owner_import_bindings(root) is None:
             return None
     except (ValueError, RuntimeError, AttributeError, TypeError):
         pass
-    return 'Multi-owner FBX animation JSON is read-only; author synchronized owner slots manually in Blender.'
+    source = {'FBX': 'FBX', 'BLEND': 'native .blend'}.get(root.get('asset_assistant_import_source'), 'glTF')
+    return 'Multi-owner ' + source + ' animation JSON is read-only; author synchronized owner slots manually in Blender.'
 
 
 def _require_json_authoring(root):
@@ -408,7 +409,7 @@ def draw_json_roundtrip(layout, context, root):
     box.label(text='LLM ANIMATION JSON', icon='FILE_SCRIPT')
     restriction = _two_owner_json_restriction(root)
     if restriction:
-        box.label(text='Read-only context: multi-owner FBX clips.', icon='INFO')
+        box.label(text='Read-only context: multi-owner imported clips.', icon='INFO')
         box.operator('asset_assistant.export_animation_context_json', text='Export Context JSON', icon='EXPORT')
         box.label(text='Use Blender for synchronized multi-owner authoring.')
         return
