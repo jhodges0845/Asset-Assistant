@@ -60,13 +60,22 @@ class FbxImportedClipOwnershipTests(unittest.TestCase):
         s.unit_settings.scale_length = 1.0
         return s
 
-    def _source(self):
+    def _source(self, *, ancestor_motion=False):
         s = self._scene('Independent FBX artist')
         bpy.ops.mesh.primitive_cube_add(size=1., location=(0, 0, .5))
         mesh = bpy.context.object
         armature = bpy.data.armatures.new('Independent artist bones')
         rig = bpy.data.objects.new('Independent artist armature', armature)
         s.collection.objects.link(rig)
+        ancestor = None
+        if ancestor_motion:
+            ancestor = bpy.data.objects.new('Independent artist motion root', None)
+            s.collection.objects.link(ancestor)
+            rig.parent = ancestor
+            # A source-authored independent motion root is baked into both
+            # physical takes without making extra source Action stacks.
+            curve = ancestor.driver_add('location', 0)
+            curve.driver.expression = '0.2*sin(frame*0.15)'
         mesh.select_set(False)
         rig.select_set(True)
         bpy.context.view_layer.objects.active = rig
@@ -108,15 +117,17 @@ class FbxImportedClipOwnershipTests(unittest.TestCase):
             action.use_fake_user = True
             track = data.nla_tracks.new()
             track.strips.new(name, 1, action)
-            track.mute = True
+            track.mute = not ancestor_motion
             authored.append(action)
         data.action = authored[0]
+        if ancestor is not None:
+            ancestor.select_set(True)
         s.frame_set(1)
         mesh.select_set(True)
         file = Path(self.temp.name) / 'artist.fbx'
         self.assertEqual(bpy.ops.export_scene.fbx(filepath=str(file), use_selection=True,
-                         add_leaf_bones=False, bake_anim_use_all_actions=True,
-                         bake_anim_use_nla_strips=False, path_mode='COPY', embed_textures=True), {'FINISHED'})
+                         add_leaf_bones=False, bake_anim_use_all_actions=not ancestor_motion,
+                         bake_anim_use_nla_strips=ancestor_motion, path_mode='COPY', embed_textures=True), {'FINISHED'})
         from io_scene_fbx import parse_fbx
         tree, _ = parse_fbx.parse(str(file))
         def walk(node):
@@ -127,6 +138,73 @@ class FbxImportedClipOwnershipTests(unittest.TestCase):
         self.assertEqual(sum(node.id == b'AnimationStack' for node in nodes), 2)
         self.assertTrue(any(node.id == b'Content' and node.props and node.props[0] for node in nodes))
         return file
+
+    def test_two_owner_artist_fbx_actions_preserve_both_slots(self):
+        from blender_adapter.import_normalization import _fbx_slot_owners
+        from blender_adapter.targets import get_adapter, _registered_godot_library, _stage_generated_animation_tracks
+        from blender_adapter.animation_lifecycle import _assigned_objects
+        file = self._source(ancestor_motion=True)
+        self._scene('Installed two-owner FBX asset')
+        self.assertEqual(bpy.ops.asset_assistant.preflight_asset_file(filepath=str(file)), {'FINISHED'})
+        self.assertEqual(bpy.ops.asset_assistant.import_preflight_asset(), {'FINISHED'})
+        scene = bpy.context.scene
+        root = scene.humanoid_settings.target
+        rig, = logical_asset(root)['rigs']
+        bindings = _fbx_slot_owners(root, rig)
+        self.assertEqual(len(bindings), 2)
+        actions = managed_actions(root)
+        self.assertEqual(len(actions), 2)
+        self.assertEqual(logical_asset(root)['animation_count'], 2)
+        self.assertEqual({len(a.slots) for a in actions}, {2})
+        owners = tuple(obj for obj, _ in bindings)
+        active = rig.animation_data.action
+        inactive, = [a for a in actions if a != active]
+        self.assertEqual(set(_assigned_objects(active)), set(owners))
+        self.assertFalse(_assigned_objects(inactive))
+        state = {a: (_keys(a), dict(a.items()), a.use_fake_user) for a in actions}
+        def owner_state():
+            return [(o, o.animation_data.action, o.animation_data.action_slot,
+                     tuple(o.location), tuple(o.rotation_quaternion), tuple(o.scale),
+                     tuple(o.animation_data.nla_tracks)) for o in owners]
+        before = owner_state()
+        raw = inactive.copy()
+        for key in list(raw.keys()):
+            if key.startswith('asset_assistant_'):
+                del raw[key]
+        raw.use_fake_user = True
+        self.assertEqual(_fresh_fbx_rig_actions(root, rig, (active,raw)), (raw,))
+        other = bpy.data.objects.new('Foreign owner of candidate',None)
+        scene.collection.objects.link(other)
+        other.animation_data_create().action = raw
+        self.assertEqual(_fresh_fbx_rig_actions(root, rig, (active,raw)), ())
+        other.animation_data_clear()
+        raw.slots.new('OBJECT','Third ambiguous slot')
+        self.assertEqual(_fresh_fbx_rig_actions(root, rig, (active,raw)), ())
+        bpy.data.actions.remove(raw)
+        library = _registered_godot_library(root, can_author=True)
+        with self.assertRaisesRegex(RuntimeError,'simulated export failure'):
+            with _stage_generated_animation_tracks(root, zero_start=True, actions=library, bindings=bindings):
+                for obj, identifier in bindings:
+                    self.assertEqual({strip.action_slot.identifier for track in obj.animation_data.nla_tracks
+                                      for strip in track.strips}, {identifier})
+                raise RuntimeError('simulated export failure')
+        self.assertEqual(before, owner_state())
+        for ext in ('.glb','.gltf'):
+            destination = Path(self.temp.name) / ext[1:]
+            destination.mkdir()
+            output = destination / ('two-owner' + ext)
+            result = get_adapter('GODOT', asset_use='ANIMATED').export(root,bpy.context,output)
+            self.assertTrue(result.success,result.issues)
+            doc = _document(output)
+            self.assertEqual({a['name'] for a in doc['animations']}, {clip_export_name(a) for a in actions})
+            # Both clips must carry the actual EMPTY root translation and bone rotation.
+            for animation in doc['animations']:
+                self.assertTrue(any(ch['target']['path']=='translation' and 'Independent artist motion root' in
+                                    doc['nodes'][ch['target']['node']].get('name','') for ch in animation['channels']))
+                self.assertTrue(any(ch['target']['path']=='rotation' and doc['nodes'][ch['target']['node']].get('name')=='Tip'
+                                    for ch in animation['channels']))
+            self.assertEqual(before, owner_state())
+            self.assertEqual(state,{a: (_keys(a),dict(a.items()),a.use_fake_user) for a in actions})
 
     def test_fresh_secondary_fbx_clip_ownership_and_godot_export(self):
         file = self._source()

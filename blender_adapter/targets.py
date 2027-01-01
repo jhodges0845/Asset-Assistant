@@ -58,7 +58,7 @@ def _is_generated_texture(image):
 
 
 @contextmanager
-def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
+def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None, bindings=None):
     """Temporarily stash generated clips as one NLA track each for engine export.
 
     Blender keeps one action active for editing/preview. Engine files need a clip
@@ -78,16 +78,16 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
         yield False
         return
 
-    data = rig.animation_data_create()
-    if data.nla_tracks or data.drivers:
+    owners = tuple(bindings) if bindings else ((rig, None),)
+    data_owners = [(owner.animation_data_create(), identifier) for owner, identifier in owners]
+    if any(data.nla_tracks or data.drivers for data, _ in data_owners):
         raise RuntimeError('Existing NLA tracks or drivers are preserved; prepare them manually before multi-clip export.')
-
-    previous_action = data.action
-    previous_slot = getattr(data, 'action_slot', None)
+    previous = [(data, data.action, getattr(data, 'action_slot', None)) for data, _ in data_owners]
     tracks = []
     copies = []
     try:
-        data.action = None
+        for data, _ in data_owners:
+            data.action = None
         for action in actions:
             clip_name = clip_export_name(action)
             if zero_start:
@@ -107,19 +107,26 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None):
                 if action.use_frame_range:
                     action.frame_start -= offset
                     action.frame_end -= offset
-            track = data.nla_tracks.new()
-            tracks.append(track)
-            track.name = clip_name
-            track.strips.new(clip_name, int(round(action.frame_range[0])), action)
+            for data, identifier in data_owners:
+                track = data.nla_tracks.new()
+                tracks.append((data, track))
+                track.name = clip_name
+                strip = track.strips.new(clip_name, int(round(action.frame_range[0])), action)
+                if identifier is not None:
+                    slots = tuple(slot for slot in action.slots if slot.identifier == identifier)
+                    if len(slots) != 1:
+                        raise RuntimeError('Recovered FBX Action slot identity changed.')
+                    strip.action_slot = slots[0]
         yield True
     finally:
-        for track in reversed(tracks):
+        for data, track in reversed(tracks):
             data.nla_tracks.remove(track)
+        for data, previous_action, previous_slot in previous:
+            data.action = previous_action
+            if previous_action is not None and previous_slot is not None and hasattr(data, 'action_slot'):
+                data.action_slot = previous_slot
         for action in copies:
             bpy.data.actions.remove(action)
-        data.action = previous_action
-        if previous_action is not None and previous_slot is not None and hasattr(data, 'action_slot'):
-            data.action_slot = previous_slot
 
 
 def _check_fractional_fbx_dependencies(root, scene, actions):
@@ -194,11 +201,23 @@ def _registered_godot_library(root, *, can_author):
         # FBX carries keyed object transforms alongside bone transforms.
         # These are allowed only for the qualified sole imported rig.
         allowed.update(channels)
+    bindings = None
+    if fbx_root:
+        from .import_normalization import _fbx_slot_owners, _fbx_slot_signature
+        bindings = _fbx_slot_owners(root, rig)
+        if not bindings or any(owner.animation_data.action not in library for owner, _ in bindings):
+            raise RuntimeError("Recovered FBX clips require their original active rig and optional ancestor slots.")
+        signatures = [_fbx_slot_signature(action, bindings) for action in artist]
+        if not signatures or signatures[0] is None or any(sig != signatures[0] for sig in signatures):
+            raise RuntimeError("Recovered FBX clip slots, channels or ownership changed; prepare them manually.")
     for action in artist:
-        _require_exclusive_rig_use(root, action)
+        if not fbx_root:
+            _require_exclusive_rig_use(root, action)
         record = animation_record(action)
         if abs(float(record.fps) - fps) > 1e-6:
             raise RuntimeError("Registered artist clip FPS differs from scene FPS; select a matching timebase before export.")
+        if fbx_root:
+            continue  # exact same-import slot/curve validation above
         slots = tuple(action.slots) if hasattr(action, "slots") else ()
         if len(slots) != 1 or slots[0].target_id_type != "OBJECT":
             raise RuntimeError("Registered artist export requires one unambiguous object Action slot.")
@@ -244,6 +263,11 @@ def _export_gltf(options, root):
     imported_keys = explicit_merge and can_author and bool(animated) and all(
         has_unchanged_import_stash(obj) for obj in animated)
     library = _registered_godot_library(root, can_author=can_author)
+    bindings = None
+    if (library is not None and root.get("asset_assistant_source") == "IMPORTED"
+            and root.get("asset_assistant_import_source") == "FBX"):
+        from .import_normalization import _fbx_slot_owners
+        bindings = _fbx_slot_owners(root, base_asset_rig(root))
     # Sparse artist clips do not key every bone. The exporter evaluates other
     # clips in the staged library, and merely restoring the active Action can
     # leave unrelated unkeyed pose channels changed. Capture raw channel values
@@ -254,12 +278,12 @@ def _export_gltf(options, root):
         owners = tuple(rig.pose.bones)
         if (root.get("asset_assistant_source") == "IMPORTED"
                 and root.get("asset_assistant_import_source") == "FBX"):
-            owners = (rig, *owners)
+            owners = (*(owner for owner, _ in bindings), *owners)
         pose = tuple((owner, owner.rotation_mode, owner.location.copy(), owner.scale.copy(),
                       owner.rotation_quaternion.copy(), owner.rotation_euler.copy(),
                       tuple(owner.rotation_axis_angle)) for owner in owners)
     try:
-        with _stage_generated_animation_tracks(root, zero_start=can_author, actions=library) as staged:
+        with _stage_generated_animation_tracks(root, zero_start=can_author, actions=library, bindings=bindings) as staged:
             if 'export_animation_mode' in properties:
                 authored = staged and can_author
                 options['export_animation_mode'] = 'ACTIONS' if authored or not staged else 'NLA_TRACKS'

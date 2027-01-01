@@ -132,53 +132,106 @@ def _rig_actions(rig):
     return tuple(result)
 
 
-def _fresh_fbx_rig_actions(root, rig, fresh_actions):
-    """Identify only unambiguous newly imported, unbound single-rig FBX takes.
+def _fbx_slot_owners(root, rig, *, require_shared_active=False):
+    """Resolve actual bound rig and optional ancestor slots, never by name alone.
 
-    Modern Blender's FBX importer retains secondary stacks as fake-user Actions
-    without assigning them. Scope is the current file-import transaction and the
-    sole imported armature; never search old unassigned Actions globally.
+    The modern FBX importer can assign one Action to both the sole armature
+    and its imported transform-only EMPTY ancestor. Require exact active slot
+    references and a single unambiguous ancestor owner within this import.
     """
-    if root.get("asset_assistant_import_source") != "FBX":
-        return ()
+    from .asset_structure import base_asset_members
     data = rig.animation_data
-    active = data.action if data else None
+    action = data.action if data else None
     slot = getattr(data, "action_slot", None)
-    if active is None or active not in fresh_actions or slot is None:
+    if action is None or slot is None or slot.target_id_type != "OBJECT":
         return ()
-    if len(active.slots) != 1 or slot.target_id_type != "OBJECT":
+    slots = tuple(action.slots)
+    if slot not in slots or len(slots) not in (1, 2) or any(s.target_id_type != "OBJECT" for s in slots):
         return ()
+    if len(slots) == 1:
+        return ((rig, slot.identifier),)
+    other = next(s for s in slots if s != slot)
+    members = set(base_asset_members(root))
+    ancestors = []
+    candidate = rig.parent
+    while candidate is not None and candidate in members:
+        d = candidate.animation_data
+        a = d.action if d else None
+        sl = getattr(d, "action_slot", None)
+        if (candidate.type == "EMPTY" and a is not None and sl is not None
+                and sl in tuple(a.slots) and sl.target_id_type == "OBJECT"
+                and sl.identifier == other.identifier
+                and {s.identifier for s in a.slots} == {s.identifier for s in slots}
+                and (not require_shared_active or a == action)):
+            ancestors.append(candidate)
+        candidate = candidate.parent
+    if len(ancestors) != 1:
+        return ()
+    return ((rig, slot.identifier), (ancestors[0], other.identifier))
+
+
+def _fbx_slot_signature(action, bindings, *, require_unassigned=False):
+    """Verify slot ownership and supported keyed channels, return exact signature."""
     from .animation import action_curves
     from .animation_lifecycle import _assigned_objects
+    if not bindings or any(obj.animation_data and (obj.animation_data.nla_tracks or obj.animation_data.drivers)
+                           for obj, _ in bindings):
+        return None
+    owners = {obj for obj, _ in bindings}
+    assigned = set(_assigned_objects(action))
+    if assigned - owners or (require_unassigned and assigned):
+        return None
+    slots = tuple(action.slots)
+    if len(slots) != len(bindings) or len({s.identifier for s in slots}) != len(slots):
+        return None
+    by_id = {s.identifier: s for s in slots}
     channels = (("location", 3), ("scale", 3), ("rotation_euler", 3),
                 ("rotation_quaternion", 4), ("rotation_axis_angle", 4))
-    bone_paths = {bone.path_from_id(channel): width for bone in rig.pose.bones
-                  for channel, width in channels}
-    allowed = dict(channels)
-    allowed.update(bone_paths)
-    result = []
+    signature = []
+    for obj, identifier in bindings:
+        slot = by_id.get(identifier)
+        if slot is None or slot.target_id_type != "OBJECT" or set(slot.users()) - {obj}:
+            return None
+        if require_unassigned and tuple(slot.users()):
+            return None
+        allowed = dict(channels)
+        bone_paths = {bone.path_from_id(channel): width for bone in obj.pose.bones
+                      for channel, width in channels} if obj.type == "ARMATURE" else {}
+        allowed.update(bone_paths)
+        curves = action_curves(action, slot)
+        if not curves or (bone_paths and not any(c.data_path in bone_paths for c in curves)):
+            return None
+        keys = [(c.data_path, c.array_index) for c in curves]
+        if len(keys) != len(set(keys)) or any(
+                c.data_path not in allowed or not 0 <= c.array_index < allowed[c.data_path]
+                or not len(c.keyframe_points) or any(m.type != "CYCLES" for m in c.modifiers)
+                or any(not isfinite(v) for k in c.keyframe_points
+                       for point in (k.co, k.handle_left, k.handle_right) for v in point)
+                for c in curves):
+            return None
+        signature.append((identifier, tuple(sorted(keys))))
+    return tuple(signature)
+
+
+def _fresh_fbx_rig_actions(root, rig, fresh_actions):
+    """Identify only unambiguous new unbound stacks of this FBX import."""
+    if root.get("asset_assistant_import_source") != "FBX":
+        return ()
+    active = rig.animation_data.action if rig.animation_data else None
+    if active is None or active not in fresh_actions:
+        return ()
+    bindings = _fbx_slot_owners(root, rig, require_shared_active=True)
+    signature = _fbx_slot_signature(active, bindings)
+    if signature is None:
+        return ()
+    from .animation_lifecycle import _assigned_objects
+    if set(_assigned_objects(active)) != {obj for obj, _ in bindings}:
+        return ()
     linked = set(_rig_actions(rig))
-    for action in fresh_actions:
-        if (action in linked or has_animation_record(action) or action.get("asset_assistant_generated")
-                or not action.use_fake_user or action.users != 1 or _assigned_objects(action)):
-            continue
-        slots = tuple(action.slots)
-        if len(slots) != 1 or slots[0].target_id_type != "OBJECT":
-            continue
-        candidate_slot = slots[0]
-        if candidate_slot.identifier != slot.identifier or tuple(candidate_slot.users()):
-            continue
-        curves = action_curves(action, candidate_slot)
-        if not any(curve.data_path in bone_paths and len(curve.keyframe_points) for curve in curves):
-            continue
-        if any(curve.data_path not in allowed or not 0 <= curve.array_index < allowed[curve.data_path]
-               or not len(curve.keyframe_points)
-               or any(not isfinite(value) for key in curve.keyframe_points
-                      for point in (key.co, key.handle_left, key.handle_right) for value in point)
-               for curve in curves):
-            continue
-        result.append(action)
-    return tuple(result)
+    return tuple(action for action in fresh_actions
+                 if action not in linked and not has_animation_record(action)
+                 and not action.get("asset_assistant_generated") and action.use_fake_user and action.users == 1
+                 and _fbx_slot_signature(action, bindings, require_unassigned=True) == signature)
 
 
 def enroll_imported_working_asset(context, inspection, *, fresh_actions=()):
