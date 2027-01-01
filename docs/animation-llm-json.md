@@ -14,6 +14,8 @@ The workflow is:
 
 The source clip is never overwritten by this workflow.
 
+Imported FBX clips that share one Action across an animated ancestor and rig can be played, paused and selected with both original Action slots synchronized. Their animation JSON context is read-only: the current bone-only return schema cannot author both owners. Use Blender for creating, duplicating, deleting or editing these multi-owner Actions; Asset Assistant refuses unsupported automatic changes rather than separating the source slots.
+
 ## Returned animation schema
 
 A minimal LLM response looks like this:

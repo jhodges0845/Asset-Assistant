@@ -61,6 +61,21 @@ def enhance_context_payload(payload, addon_version=(0, 9, 0)):
         "important": axis_context + " Do not infer forward/backward from the screen, camera, or a bone's raw local axes.",
     }
 
+    if payload.get("authoring_supported") is False:
+        payload["asset_assistant"]["return_schema"] = None
+        payload["authoring_contract"] = {
+            "goal": "Provide read-only rig and reference information for manual Blender editing.",
+            "output": "Advisory text only; do not return an importable animation JSON.",
+            "rules": [str(payload.get("authoring_restriction") or "Animation authoring is not supported."),
+                      "The rig reference samples do not describe all owner-object animation channels.",
+                      "Preserve both original Actions and owner slots."],
+        }
+        instructions = payload.setdefault("instructions", {})
+        instructions["return_schema"] = None
+        instructions["read_first"] = "Read-only context; no executable return schema is available for this asset."
+        payload.pop("return_schema_example", None)
+        return payload
+
     payload["authoring_contract"] = {
         "goal": "Author a polished NEW animation for exactly this exported rig.",
         "output": "Return one JSON object only, using schema asset_assistant.animation.v1.",
