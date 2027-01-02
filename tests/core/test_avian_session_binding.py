@@ -46,6 +46,22 @@ class SessionBindingTests(unittest.TestCase):
             self.assertIsNone(host._INSTALLED_HOST)
             export.assert_not_called()
 
+    def test_revised_default_requires_exact_session_registry(self):
+        from object_core import precision_companion_dispatch as dispatch, precision_fixture_registry as registry
+        from object_core import precision_avian_grid_contract as grid
+        data=(host.DATA_HOME/"registry.json").read_bytes()
+        anchor=registry.TrustAnchor(host.REGISTRY_SHA)
+        binding=dispatch._InstalledBinding(data,anchor,host.DATA_HOME/"profiles",frozenset({dispatch.CompanionBackend.AVIAN_SOURCE_GRID}))
+        with patch.object(host,"_supported_host",return_value=True):
+            self.assertFalse(host.revised_default_available())
+            host._INSTALLED_HOST=host.InstalledAvianHost(binding,Path("unused"),Path("unused"))
+            self.assertTrue(host.revised_default_available())
+            doc=grid.json_exact(data);doc["profiles"].pop(grid.WALK_V2_DEFAULT_PROFILE)
+            legacy=grid.canonical(doc)
+            oldbinding=dispatch._InstalledBinding(legacy,registry.TrustAnchor(grid.sha(legacy)),host.DATA_HOME/"profiles",binding.enabled_backends)
+            host._INSTALLED_HOST=host.InstalledAvianHost(oldbinding,Path("unused"),Path("unused"))
+            self.assertFalse(host.revised_default_available())
+
     def test_busy_session_cannot_clear_and_fails_closed(self):
         with patch.object(host,"_ACTIVE",True),patch.object(host,"_supported_host",return_value=True),patch.object(host,"_build_session_binding") as build:
             self.assertFalse(host.available())

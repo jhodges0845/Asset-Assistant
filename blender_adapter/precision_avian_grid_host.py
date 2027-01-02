@@ -50,10 +50,12 @@ SCRIPTS={
     "semantic.gd":"82750f1f1ae3c0cad7e467ea442a3b03ed61dbf1afbf69aa145fa8e52655b728",
 }
 BLENDER_SHA="8f7a131ad8bc148edc218b334f07d92a57f5a357fa66d913b290537fd8353c06"
-REGISTRY_SHA="6be2e6035956dc0c75dc8017248574ffaa2e86a8cb3caa836c3ef3869d49191a"
+REGISTRY_SHA="a7b47bdbb8a95c865436e90f5d1b7629d568671900b0e9e1d7ea867360ddbfc0"
 BYTE_PROOF={
-    "default":"a78f49908980c0196df72e297225ea2f58b7a3548ab1614fc67dd148105022ed",
-    "lean-torso":"5ca5a88efea728d838e806fdc0fb4861822703988ac2559ccf97be6c426c470d",
+    "avian-v17-default-source-grid":"a78f49908980c0196df72e297225ea2f58b7a3548ab1614fc67dd148105022ed",
+    "avian-v17-lean-torso-source-grid":"5ca5a88efea728d838e806fdc0fb4861822703988ac2559ccf97be6c426c470d",
+    # Exact new Windows installed observation includes actual ordinary export identity.
+    "avian-v2-default-source-grid":"fb27cf093ebcac4549c2702cbc0b8eff353d8877797960fc53b898efb5b9328d",
 }
 MAX_DATA=16*1024*1024
 MAX_ENGINE=512*1024*1024
@@ -129,8 +131,7 @@ def _godot(exe,work,project,label,source,limits,runtime_state,owned):
         env[k]=str(exe.parent/"isolated-env"/n)
     # Same exact immutable installed source scripts held throughout owned job.
     with ExitStack() as stack:
-        engine=stack.enter_context(owned.locked_file("engine/Godot_v4.8-stable_win64.exe",MAX_ENGINE))
-        need(sha(engine)==contract.GODOT_SHA,"Owned Godot runtime differs")
+        stack.enter_context(owned.locked_engine(GODOT_BYTES,contract.GODOT_SHA))
         need(stack.enter_context(owned.locked_file("engine/_sc_",1,allow_empty=True))==b"","Owned portable runtime marker differs")
         for name in ("project.godot",scripts[label])+ (("canine_import.gd",) if label=="prepare-grid" else ()):
             sup._verify_pin(PureWindowsPath(str(RUNTIME/name)),SCRIPTS[name],MAX_DATA,stack)
@@ -168,14 +169,14 @@ def _godot(exe,work,project,label,source,limits,runtime_state,owned):
 
 def _metadata(grid,prepared,contract):
     data=contract.json_exact(prepared.resources[0].data)
-    profile=next(k for k,v in contract.PROFILES.items() if v==grid.fixture_profile)
+    profile=contract.FIXTURE_BASE_PROFILES[grid.fixture_profile]
     clips={}
     for c in data["clips"]:
         duration=float.fromhex(c["duration_hex"])
         clips[c["name"]]=dict(duration=duration,intervals=c["intervals"],import_bake_fps=c["intervals"]/duration,loop=True,
             nominal_rational_duration=c["nominal_duration"],authored_clip_sha256=c["clip_sha256"],actual_binary_end_hex=c["duration_hex"])
     return contract.canonical(dict(schema="asset-assistant/private-avian-ui-grid-witness/v1",profile=profile,glb_sha256=sha(grid.source_glb),
-        source_digests={n:getattr(grid.identity,n+"_sha256") for n in ("recipe","content","ownership","source")},byte_witness_sha256=BYTE_PROOF[profile],clips=clips,not_registry_authority=True))
+        source_digests={n:getattr(grid.identity,n+"_sha256") for n in ("recipe","content","ownership","source")},byte_witness_sha256=BYTE_PROOF[grid.fixture_profile],clips=clips,not_registry_authority=True))
 
 def _export(binding,root,context,destination):
     """Concrete host; only installed binding + normal UI operator call.
@@ -198,8 +199,8 @@ def _export(binding,root,context,destination):
     def remaining():
         return min(45,math.floor(120-(time.monotonic()-start))),min(30,math.floor(75-child_cpu-(time.process_time()-parent_cpu)))
     with ExitStack() as stack:
-        sup._verify_pin(PureWindowsPath(bpy.app.binary_path),BLENDER_SHA,MAX_ENGINE,stack)
-        sup._verify_pin(PureWindowsPath(str(binding.godot_executable)),contract.GODOT_SHA,GODOT_BYTES,stack)
+        owned_work.verify_large_executable_pin(PureWindowsPath(bpy.app.binary_path),BLENDER_SHA,MAX_ENGINE,stack)
+        owned_work.verify_large_executable_pin(PureWindowsPath(str(binding.godot_executable)),contract.GODOT_SHA,GODOT_BYTES,stack)
         sup._verify_pin(PureWindowsPath(str(DATA_HOME/"registry.json")),REGISTRY_SHA,MAX_DATA,stack)
         before=observe_avian_source(root,context.scene)
         obs=contract.ObservationBytes(before.recipe,before.content,before.ownership,before.source,"9e2066aef7ef")
@@ -217,13 +218,12 @@ def _export(binding,root,context,destination):
             actual_root=lease.root
             need(actual_root.parent==binding.scratch_parent and re.fullmatch(r"precision-scratch-[0-9a-f]{32}",actual_root.name) is not None and _owned_path_projection(PureWindowsPath(str(actual_root))/"work")==projected,"Exact owned scratch projection differs")
             node=lease._child("work",True,acl=work_acl);work=node.path
-            runtime_state={"uncertain":False};owned=owned_work.AvianOwnedWork(lease,node,DIRS,FILES)
+            runtime_state={"uncertain":False};owned=owned_work.AvianOwnedWork(lease,node,DIRS,FILES,engine_source=binding.godot_executable)
             try:
                 for n in DIRS:owned.mkdir(n)
                 exe=work/"engine/Godot_v4.8-stable_win64.exe"
-                engine=_read_handle(binding.godot_executable,MAX_ENGINE)
-                need(sha(engine)==contract.GODOT_SHA,"Verified runtime bytes changed")
-                owned.write("engine/Godot_v4.8-stable_win64.exe",engine);owned.write("engine/_sc_",b"")
+                owned.copy_engine(GODOT_BYTES,contract.GODOT_SHA)
+                owned.write("engine/_sc_",b"")
                 raw=work/"prepare/canine.glb";owned.expect_absent("ordinary-export","prepare/canine.glb")
                 exported=get_adapter("GODOT",asset_use="ANIMATED").export(root,context,raw)
                 need(exported.success and Path(exported.filepath)==raw,"Ordinary animation GLB export failed")
@@ -303,11 +303,12 @@ def _build_session_binding(value):
     dispatch=_core("precision_companion_dispatch")
     registry=_core("precision_fixture_registry")
     sup=_core("precision_synthetic_supervisor")
+    owned_work=_core("precision_avian_owned_work")
     w=_core("precision_win32_io");pkg=_core("precision_package_io")
     exe=Path(str(_selected_local_executable(value)))
     need(dispatch._INSTALLED_BINDING is None,"Other precision binding is unavailable")
     with ExitStack() as stack:
-        sup._verify_pin(PureWindowsPath(bpy.app.binary_path),BLENDER_SHA,MAX_ENGINE,stack)
+        owned_work.verify_large_executable_pin(PureWindowsPath(bpy.app.binary_path),BLENDER_SHA,MAX_ENGINE,stack)
         sup._verify_pin(PureWindowsPath(str(exe)),contract.GODOT_SHA,GODOT_BYTES,stack)
         api,exe_parent=w.locked_directory(str(exe.parent),stack)
         exe_handle=api.lock_existing(exe_parent/exe.name,False,stack)
@@ -317,11 +318,11 @@ def _build_session_binding(value):
         pkg._check_entries(DATA_HOME,{"registry.json","profiles"})
         profiles=DATA_HOME/"profiles"
         w.locked_directory(str(profiles),stack)
-        pkg._check_entries(profiles,set(contract.PROFILES.values()))
+        pkg._check_entries(profiles,set(contract.FIXTURE_BASE_PROFILES))
         data=_read_handle(DATA_HOME/"registry.json",MAX_DATA)
         anchor=registry.TrustAnchor(REGISTRY_SHA)
         fixtures=registry.load_registry(data,anchor).fixtures
-        need({f.profile for f in fixtures}==set(contract.PROFILES.values()) and all(f.backend==dispatch.CompanionBackend.AVIAN_SOURCE_GRID.value for f in fixtures),"Build-owned Avian profiles differ")
+        need({f.profile for f in fixtures}==set(contract.FIXTURE_BASE_PROFILES) and all(f.backend==dispatch.CompanionBackend.AVIAN_SOURCE_GRID.value for f in fixtures),"Build-owned Avian profiles differ")
         rb=dispatch._InstalledBinding(data,anchor,profiles,frozenset({dispatch.CompanionBackend.AVIAN_SOURCE_GRID}))
         for fixture in fixtures:
             prepared=dispatch._prepare(rb,fixture.profile,fixture.identity,dispatch.CompanionBackend.AVIAN_SOURCE_GRID)
@@ -329,7 +330,7 @@ def _build_session_binding(value):
         for name,digest in SCRIPTS.items():
             sup._verify_pin(PureWindowsPath(str(RUNTIME/name)),digest,MAX_DATA,stack)
         pkg._check_entries(DATA_HOME,{"registry.json","profiles"})
-        pkg._check_entries(profiles,set(contract.PROFILES.values()))
+        pkg._check_entries(profiles,set(contract.FIXTURE_BASE_PROFILES))
     return InstalledAvianHost(rb,exe,scratch_parent)
 
 
@@ -355,6 +356,26 @@ def disable_session():
 
 def available():
     return _INSTALLED_HOST is not None and not _ACTIVE and _supported_host()
+
+
+def revised_default_available():
+    """Advertise V2 only under the exact verified session binding containing it."""
+    if not available():
+        return False
+    contract=_core("precision_avian_grid_contract")
+    dispatch=_core("precision_companion_dispatch")
+    registry=_core("precision_fixture_registry")
+    rb=_INSTALLED_HOST.registry_binding
+    if (type(rb)is not dispatch._InstalledBinding or rb.anchor.registry_sha256!=REGISTRY_SHA
+            or sha(rb.registry)!=REGISTRY_SHA or rb.enabled_backends!=frozenset({dispatch.CompanionBackend.AVIAN_SOURCE_GRID})):
+        return False
+    try:
+        fixtures=registry.load_registry(rb.registry,rb.anchor).fixtures
+    except (ValueError,TypeError,RuntimeError):
+        return False
+    return (contract.FIXTURE_BASE_PROFILES.get(contract.WALK_V2_DEFAULT_PROFILE)=="default"
+            and any(f.profile==contract.WALK_V2_DEFAULT_PROFILE and
+                    f.backend==dispatch.CompanionBackend.AVIAN_SOURCE_GRID.value for f in fixtures))
 
 
 def export_prepared_avian(root,context,destination):

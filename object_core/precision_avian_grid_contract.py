@@ -14,6 +14,9 @@ from .precision_companion_dispatch import PreparedCompanion,CompanionBackend
 
 SCHEMA="asset-assistant/avian-source-grid-runtime-data/v1"
 PROFILES={"default":"avian-v17-default-source-grid","lean-torso":"avian-v17-lean-torso-source-grid"}
+WALK_V2_MARKER="avian-walk-v2-swing-055"
+WALK_V2_DEFAULT_PROFILE="avian-v2-default-source-grid"
+FIXTURE_BASE_PROFILES={**{fixture:profile for profile,fixture in PROFILES.items()},WALK_V2_DEFAULT_PROFILE:"default"}
 BUILD="blender-5.2.1-9e2066aef7ef"
 GODOT_BUILD="6b1d9928daae3867beddb1110a99468b4b09cf34"
 GODOT_SHA="8c7728414c31641c0ce9411dc0e00f2f06915890d7fbf94e63b6592379ee491c"
@@ -75,8 +78,15 @@ def observe_identity(o):
     for row,(label,n,duration,nominal) in zip(clips,CLIPS):
         need(type(row)is dict and row.get("name")==label and row.get("intervals")==n and row.get("duration_observed_hex")==duration and row.get("nominal_rational_duration")==nominal and row.get("loop") is True and bool(row.get("curves")),"Observed UI timing or source grid differs")
         grid.append(dict(name=label,intervals=n,duration_hex=duration,nominal_duration=nominal,clip_sha256=sha(canonical(row)),loop=True))
+    fixture_profile=PROFILES[profile]
+    revision_presence=tuple("avian_walk_revision" in row for row in clips)
+    if any(revision_presence):
+        need(profile=="default" and revision_presence==(True,False,False)
+             and clips[0]["avian_walk_revision"]==WALK_V2_MARKER,
+             "Unqualified or misplaced Avian Walk revision")
+        fixture_profile=WALK_V2_DEFAULT_PROFILE
     identity=FixtureIdentity("avian",facts["recipe_sha256"],facts["content_sha256"],sha(o.ownership),facts["source_sha256"],BUILD)
-    return PROFILES[profile],identity,grid
+    return fixture_profile,identity,grid
 def validate_exact_grid(registry_data,anchor,observed,prepared,exported_glb):
     """The host supplies independent build anchor, live observation, and exact
     resources already verified by the common installed dispatch. No fallback.
@@ -89,7 +99,7 @@ def validate_exact_grid(registry_data,anchor,observed,prepared,exported_glb):
     expected=fixture.resources[0];resource=prepared.resources[0];data=resource.data
     need(type(data)is bytes and len(data)==expected.size_bytes and digest(expected.sha256) and hmac.compare_digest(sha(data),expected.sha256) and resource.sha256==expected.sha256==fixture.manifest_sha256,"Exact grid manifest bytes differ")
     m=json_exact(data)
-    need(fields(m,("schema","profile","backend","identity","clips","source_glb","standalone_scene","proof","godot","archive_code_allowed","stock30_qualified","qualification")) and m["schema"]==SCHEMA and m["profile"]==profile and m["backend"]==CompanionBackend.AVIAN_SOURCE_GRID.value and m["identity"]==vars(identity) and m["clips"]==grid and m["archive_code_allowed"] is False and m["stock30_qualified"] is False and m["qualification"]=="sampled_private_not_product_enabled","Trusted exact source-grid manifest differs")
+    need(fields(m,("schema","profile","backend","identity","clips","source_glb","standalone_scene","proof","godot","archive_code_allowed","stock30_qualified","qualification")) and m["schema"]==SCHEMA and m["profile"]==profile and m["backend"]==CompanionBackend.AVIAN_SOURCE_GRID.value and m["identity"]==vars(identity) and m["clips"]==grid and m["archive_code_allowed"] is False and m["stock30_qualified"] is False and m["qualification"]==("sampled_explicit_default_opt_in_only" if profile==WALK_V2_DEFAULT_PROFILE else "sampled_private_not_product_enabled"),"Trusted exact source-grid manifest differs")
     need(m["godot"]=={"build":GODOT_BUILD,"exe_sha256":GODOT_SHA},"Exact target build differs")
     proof=m["proof"]
     need(fields(proof,("native_result_sha256","headless_result_sha256","renderer_result_sha256","stock_red_result_sha256")) and all(digest(x)for x in proof.values()) and fixture.proof_sha256==sha(canonical(proof)),"Exact qualified evidence references differ")

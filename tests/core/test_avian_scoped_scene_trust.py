@@ -26,10 +26,9 @@ def synthetic_scene(case="default"):
 
 class AvianScopedSceneTrust(unittest.TestCase):
     def test_actual_rule_constants_stay_distinct(self):
-        self.assertEqual(set(trust._RULES),{"avian-v17-default-source-grid","avian-v17-lean-torso-source-grid"})
-        first,second=trust._RULES.values()
-        self.assertNotEqual(first.graph_sha256,second.graph_sha256)
-        self.assertNotEqual(first.original_sha256,second.original_sha256)
+        self.assertEqual(set(trust._RULES),{"avian-v17-default-source-grid","avian-v17-lean-torso-source-grid","avian-v2-default-source-grid"})
+        self.assertEqual(len({v.graph_sha256 for v in trust._RULES.values()}),3)
+        self.assertEqual(len({v.original_sha256 for v in trust._RULES.values()}),3)
     def test_synthetic_positive_and_byte_and_graph_refusals(self):
         g,s,w,r=synthetic_scene()
         # Test-only synthetic rule; production rule hashes never changed.

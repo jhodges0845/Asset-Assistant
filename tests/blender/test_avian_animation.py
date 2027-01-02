@@ -51,6 +51,8 @@ class AvianAnimationBlenderTests(unittest.TestCase):
         self.assertEqual(bpy.ops.humanoid.select_animation_clip(), {"FINISHED"})
         walk = generated_action(self.root, "Walk")
         self.assertIsNotNone(walk)
+        from blender_adapter.core import AVIAN_WALK_REVISION_PROPERTY
+        self.assertNotIn(AVIAN_WALK_REVISION_PROPERTY,walk)
         self.assertIsNone(generated_action(self.root, "Flight"))
 
         self.settings.animation_clip = "FLIGHT"
@@ -92,6 +94,39 @@ class AvianAnimationBlenderTests(unittest.TestCase):
             else:
                 self.assertLess(offset, 1e-7)
 
+
+    def test_explicit_revised_default_walk_ui_does_not_replace_artist_or_existing_actions(self):
+        # Test-only binding eligibility patch: verifies registered UI behavior,
+        # not authority to launch a Godot runtime.
+        from unittest.mock import patch
+        from blender_adapter import precision_avian_grid_host as host
+        from blender_adapter.core import AVIAN_WALK_REVISION_PROPERTY,AVIAN_WALK_V2
+        self.settings.output_target="GODOT"
+        self.settings.walk_duration=1.2
+        self.settings.walk_strength=1.0
+        self.assertFalse(bpy.ops.humanoid.generate_revised_avian_walk.poll())
+        rig=next(obj for obj in self.root.children if obj.type=="ARMATURE")
+        with patch.object(host,"revised_default_available",return_value=True):
+            self.assertTrue(bpy.ops.humanoid.generate_revised_avian_walk.poll())
+            rig.animation_data_create()
+            artist=bpy.data.actions.new("Artist Test Action");artist["test_marker"]="preserve"
+            rig.animation_data.action=artist
+            try:
+                with self.assertRaisesRegex(RuntimeError,"Existing animation preserved"):
+                    bpy.ops.humanoid.generate_revised_avian_walk()
+                self.assertIs(rig.animation_data.action,artist)
+                self.assertEqual(artist["test_marker"],"preserve")
+                self.assertIsNone(generated_action(self.root,"Walk"))
+            finally:
+                rig.animation_data.action=None
+                bpy.data.actions.remove(artist)
+            self.assertEqual(bpy.ops.humanoid.generate_revised_avian_walk(),{"FINISHED"})
+            walk=generated_action(self.root,"Walk")
+            self.assertEqual(walk[AVIAN_WALK_REVISION_PROPERTY],AVIAN_WALK_V2)
+            self.assertFalse(bpy.ops.humanoid.generate_revised_avian_walk.poll())
+            self.settings.animation_clip="WALK"
+            self.assertEqual(bpy.ops.humanoid.select_animation_clip(),{"FINISHED"})
+            self.assertIs(generated_action(self.root,"Walk"),walk)
 
     def test_selected_walk_visibly_alternates_feet_at_30fps_without_running_idle(self):
         from math import floor
