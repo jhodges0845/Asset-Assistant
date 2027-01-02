@@ -186,3 +186,11 @@ The probe sampled Walk → Idle → Flight → Idle, three cycles each and 34
 poses per cycle with explicit looping. Both birds passed neutral vertex
 comparison. This covers skeletal transforms only. Rendered deformation,
 artist acceptance and a memory-efficient shipping preset remain open.
+
+### Explicit revised default Walk (experimental candidate)
+
+Ordinary **Walk** remains the original V17 generation law. Existing generated or artist-authored Actions are preserved. The optional revised Walk is a distinct explicit action for the exact default Avian preset (42 cm body length, 16 cm width, 20 cm height, 90 cm wingspan, 22 cm tail length), a 1.2-second cycle and strength 1. A fresh Walk is required. It is available only in the verified prepared-scene session; selecting it does not replace an existing Walk and merely enabling the session does not change the model.
+
+The revised law changes swing clearance while preserving the established six leg-track timing, stance law and loop endpoint. V17 default and lean source-grid identities remain separate; the V2 lean prepared route is not qualified or advertised. The exact sampled experimental default V2 profile is checked against build-owned deterministic source, clip, scene and graph digests. No downloaded binary, private proof archive, model file or scene file is shipped by the add-on.
+
+This is not stock Godot 30 FPS certification. Ordinary GLB and separate glTF remain separate from the optional prepared SCN route. Review actual motion and materials in the destination; a successful export is not final artistic approval or alpha release certification. The latest package's native acceptance remains a separate qualification gate.

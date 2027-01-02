@@ -54,6 +54,8 @@ glTF Actions mode. For separate glTF, choose an empty folder and keep the
 binary and texture files with the scene. Check Skeleton3D, skinning, textures
 and clip playback after import.
 
+The optional **Prepared Avian Scene (Experimental)** path is a separate exact-profile, session-only Windows Blender 5.2.1 / Godot 4.8 workflow. Enable it with the required local Godot executable; it does not change ordinary export. For the exact default preset and fresh Walk at 1.2 seconds and strength 1, **Generate Revised Avian Walk (Experimental)** can be selected explicitly. Normal Walk remains legacy V17; existing Actions are preserved. Revised lean or arbitrary edited profiles are not advertised as prepared V2 support. The latest package's native qualification and visual acceptance are separate.
+
 For Avian Walk, Idle and Flight, the Godot 4.8 editor defaults exceeded
 the project's pose tolerance. See the [tested import settings and playback
 comparison](avian-review.md#godot-48-editor-playback-december-30) before

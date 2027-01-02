@@ -257,7 +257,8 @@ def observe_avian_source(root, scene):
     import bpy
     from .animation import generated_actions, clip_export_name
     from .animation_records import inspect_animation_record
-    from .core import AnimationSource, RootMotionIntent
+    from .core import (AnimationSource, RootMotionIntent, AVIAN_WALK_REVISION_PROPERTY,
+                       AVIAN_WALK_V2, generate_versioned_avian_walk)
     from .canine_identity import provider_for_asset
     from .modification import inspect_generated_asset
     from .precision_neutral_observer import _content, _identity
@@ -332,6 +333,11 @@ def observe_avian_source(root, scene):
     observed=[];audit_actions=[];ids=set()
     for name,(cap,intervals,num,den) in _CLIPS.items():
         action=by_name[name]
+        revision=None
+        if AVIAN_WALK_REVISION_PROPERTY in action:
+            revision=action[AVIAN_WALK_REVISION_PROPERTY]
+            _need(name=='Walk' and type(revision) is str and revision==AVIAN_WALK_V2,
+                  'Unsupported or misplaced generated Avian Walk revision')
         _need(not action.library and not action.override_library and action.use_fake_user
               and action.get('asset_assistant_rig_id')==rig_id and action.get('asset_assistant_rig')==rig.name and
               action.get('asset_assistant_clip')==name and action.get('asset_assistant_export_name')==name and
@@ -350,8 +356,11 @@ def observe_avian_source(root, scene):
         # actual exact bytes, never round them into the old reviewed identity.
         # Reconstruct provider with observed duration; exact float32 key values
         # and times must match. The nominal rational is explicitly not authority.
-        clip=(provider.locomotion(duration,1.,values) if cap=='locomotion'
-              else provider.idle(duration,1.) if cap=='idle' else provider.flight(duration,1.))
+        try:
+            clip=(generate_versioned_avian_walk(duration,1.,values,revision) if cap=='locomotion'
+                  else provider.idle(duration,1.) if cap=='idle' else provider.flight(duration,1.))
+        except (TypeError,ValueError) as err:
+            raise AvianObservationError('Generated Avian Walk revision or controls differ') from err
         expected=_expected_curves(rig,clip,scale,record.frame_start,record.fps)
         _need(max(len(row)-1 for row in expected.values())==intervals,'Unexpected generated authored intervals')
         slot,row=_curve_rows(action,rig,expected)
@@ -363,6 +372,8 @@ def observe_avian_source(root, scene):
                     'nominal_rational_duration':[num,den], 'intervals':intervals,
                     'frame_start':_float(record.frame_start),'frame_end':_float(record.frame_end),
                     'fps':_float(record.fps),'loop':True,'root_motion':'IN_PLACE'})
+        if revision is not None:
+            row['avian_walk_revision']=revision
         observed.append(row);audit_actions.append({'name':name,'action_name':action.name,'animation_id':record.animation_id,
                                                     'rig_id':action.get('asset_assistant_rig_id')})
     # Avian has its own verified generated shading attributes. Do not call

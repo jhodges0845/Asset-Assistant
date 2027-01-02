@@ -25,6 +25,85 @@ def need(ok,msg):
 def sha(b):return hashlib.sha256(b).hexdigest()
 def identity(info):return info.volume,info.index_high,info.index_low
 
+_ENGINE_REL="engine/Godot_v4.8-stable_win64.exe"
+
+def _read_exact_chunk(api,handle,count):
+    out=bytearray()
+    buffer=ctypes.create_string_buffer(count)
+    while len(out)<count:
+        got=wintypes.DWORD()
+        requested=count-len(out)
+        api.check(api.read(handle,buffer,requested,ctypes.byref(got),None),"Engine bounded read failed")
+        need(0<got.value<=requested,"Engine bounded read truncated or oversized")
+        out.extend(buffer.raw[:got.value])
+    return out
+
+def _exact_eof(api,handle,size):
+    tail=ctypes.create_string_buffer(1);got=wintypes.DWORD()
+    api.check(api.read(handle,tail,1,ctypes.byref(got),None),"Engine EOF check failed")
+    need(got.value==0 and api.inspect(handle,False).size==size,"Held engine size changed")
+
+def _digest_exact_handle(api,handle,size):
+    """Exact digest of a retained file without materializing the full input."""
+    need(type(size)is int and size>0,"Exact executable byte count")
+    api.rewind(handle)
+    digest=hashlib.sha256();remaining=size
+    while remaining:
+        count=min(1024*1024,remaining)
+        chunk=_read_exact_chunk(api,handle,count)
+        digest.update(chunk);remaining-=count
+        del chunk
+    _exact_eof(api,handle,size)
+    return digest.hexdigest()
+
+def verify_large_executable_pin(path,digest,maximum,stack):
+    """Avian-only equivalent to the ordinary retained executable pin."""
+    from .precision_win32_io import locked_directory
+    import hmac
+    api,parent=locked_directory(str(path.parent),stack)
+    handle=api.lock_existing(parent/path.name,False,stack)
+    info=api.inspect(handle,False);size=info.size
+    need(1<=size<=maximum,"Executable outside byte budget")
+    api.require_default_stream(handle,False)
+    need(hmac.compare_digest(_digest_exact_handle(api,handle,size),digest),"Executable digest mismatch")
+    final=api.inspect(handle,False)
+    need(identity(final)==identity(info) and final.size==size,"Executable identity changed during held pin")
+    api.require_default_stream(handle,False)
+
+def _compare_exact_handles(left,lh,right,rh,size):
+    """Compare every byte against a simultaneously held original, with bounded memory."""
+    need(type(size)is int and size>0,"Exact engine byte count")
+    digest=hashlib.sha256()
+    left.rewind(lh);right.rewind(rh)
+    remaining=size
+    while remaining:
+        count=min(1024*1024,remaining)
+        a=_read_exact_chunk(left,lh,count);b=_read_exact_chunk(right,rh,count)
+        need(a==b,"Held engine bytes differ")
+        digest.update(a);remaining-=count
+        del a,b
+    _exact_eof(left,lh,size);_exact_eof(right,rh,size)
+    return digest.hexdigest()
+
+def _copy_exact_handles(left,lh,right,rh,size):
+    """Copy one retained exact source to a fresh held destination, bounded memory."""
+    need(type(size)is int and size>0,"Exact engine byte count")
+    left.rewind(lh);right.rewind(rh)
+    need(right.inspect(rh,False).size==0,"Fresh engine destination not empty")
+    digest=hashlib.sha256();remaining=size
+    while remaining:
+        count=min(1024*1024,remaining)
+        chunk=_read_exact_chunk(left,lh,count)
+        buffer=(ctypes.c_char*count).from_buffer(chunk);written=wintypes.DWORD()
+        right.check(right.write(rh,buffer,count,ctypes.byref(written),None),"Owned engine write failed")
+        need(written.value==count,"Owned engine short write")
+        digest.update(chunk);remaining-=count
+        del buffer,chunk
+    _exact_eof(left,lh,size)
+    right.check(right.flush(rh),"Owned engine flush failed")
+    need(right.inspect(rh,False).size==size,"Owned engine written size mismatch")
+    return digest.hexdigest()
+
 @dataclass(frozen=True)
 class Record:
     directory:bool
@@ -33,9 +112,10 @@ class Record:
     sha256:str|None
 
 class AvianOwnedWork:
-    def __init__(self,lease,node,dirs,files):
+    def __init__(self,lease,node,dirs,files,*,engine_source=None):
         self.lease=lease;self.node=node;self.api=lease._api;self.acl=node.acl;self.root=node.path
         self.dirs=frozenset(dirs);self.files=frozenset(files);self.records={};self.pending={}
+        self._engine_source=None if engine_source is None else Path(engine_source)
         self._work()
     def _work(self):
         self.lease._check_identity(self.node);self.acl.verify(self.node.handle)
@@ -117,6 +197,27 @@ class AvianOwnedWork:
             self.api.require_default_stream(h,False);self._acl_inherited(h,False)
             self.records[rel]=Record(False,identity(info),len(data),sha(data))
 
+    def copy_engine(self,size,expected_sha):
+        """Create the exact known runtime copy under independently held source and destination."""
+        from .precision_win32_io import locked_directory
+        source=self._engine_source
+        need(source is not None and source.is_absolute() and source.name==Path(_ENGINE_REL).name,"Exact trusted original engine path")
+        with ExitStack() as stack:
+            original,parent=locked_directory(str(source.parent),stack)
+            oh=original.lock_existing(parent/source.name,False,stack)
+            original_info=original.inspect(oh,False)
+            need(original_info.size==size,"Exact original engine byte count")
+            original.require_default_stream(oh,False)
+            with self._open(_ENGINE_REL,create=True,write=True) as (h,info):
+                need(info.size==0,"Fresh owned engine must be empty")
+                need(_copy_exact_handles(original,oh,self.api,h,size)==expected_sha,"Verified original engine bytes differ")
+                # Independently reread both retained files for exact equality, not digest-only copy proof.
+                need(_compare_exact_handles(original,oh,self.api,h,size)==expected_sha,"Written exact engine bytes differ")
+                current=original.inspect(oh,False);final=self.api.inspect(h,False)
+                need(identity(current)==identity(original_info) and current.size==size and identity(final)==identity(info) and final.size==size,"Copied engine identity changed")
+                original.require_default_stream(oh,False);self.api.require_default_stream(h,False);self._acl_inherited(h,False)
+                self.records[_ENGINE_REL]=Record(False,identity(info),size,expected_sha)
+
     def _names(self,rel):
         self._work()
         if not rel:
@@ -150,6 +251,41 @@ class AvianOwnedWork:
             self.api.rewind(h);need(self.api.read_exact(h,info.size)==b and identity(self.api.inspect(h,False))==rec.identity,"Recorded bytes changed during held read")
             self.api.require_default_stream(h,False);self._acl_inherited(h,False)
 
+    @contextmanager
+    def locked_engine(self,size,expected_sha):
+        """Hold the copied executable and exact original across the real child.
+
+        The original is independently share-read locked for the whole host
+        export; retain our own original handle and owned-copy handle as well.
+        Compare both files byte-for-byte before and after the child rather
+        than retain the entire immutable executable in the generator.
+        """
+        from .precision_win32_io import locked_directory
+        rel=_ENGINE_REL
+        source=self._engine_source
+        need(source is not None and source.is_absolute() and source.name==Path(rel).name,"Exact trusted original engine path")
+        with ExitStack() as stack:
+            original,parent=locked_directory(str(source.parent),stack)
+            oh=original.lock_existing(parent/source.name,False,stack)
+            original_info=original.inspect(oh,False)
+            need(original_info.size==size,"Exact original engine byte count")
+            with self._open(rel) as (h,info):
+                rec=self.records[rel]
+                need(not rec.directory and rec.size==info.size==size and rec.sha256==expected_sha,"Exact recorded engine bytes")
+                def verify():
+                    current=original.inspect(oh,False)
+                    need(identity(current)==identity(original_info) and current.size==size,"Original engine identity changed")
+                    original.require_default_stream(oh,False)
+                    self.api.require_default_stream(h,False);self._acl_inherited(h,False)
+                    need(_compare_exact_handles(original,oh,self.api,h,size)==expected_sha,"Owned Godot runtime differs")
+                    current=original.inspect(oh,False);copied=self.api.inspect(h,False)
+                    need(identity(current)==identity(original_info) and current.size==size and identity(copied)==rec.identity and copied.size==size,"Engine identity changed during held read")
+                    original.require_default_stream(oh,False)
+                    self.api.require_default_stream(h,False);self._acl_inherited(h,False)
+                verify()
+                yield
+                verify()
+
     def read(self,rel,maximum,allow_empty=False):
         with self.locked_file(rel,maximum,allow_empty) as b:return b
 
@@ -170,12 +306,20 @@ class AvianOwnedWork:
         for rel,rec in self.records.items():
             if rec.directory:
                 with self._open(rel,directory=True):pass
+            elif rel==_ENGINE_REL:
+                with self.locked_engine(rec.size,rec.sha256):pass
             else:self.read(rel,max(rec.size,1),allow_empty=True)
         for rel in sorted(self.records,key=lambda n:n.count("/"),reverse=True):
             rec=self.records[rel]
             with self._open(rel,directory=rec.directory,delete=True) as (h,info):
                 if not rec.directory:
-                    need(info.size==rec.size and sha(self.api.read_exact(h,info.size))==rec.sha256,"Cleanup bytes changed")
+                    if rel==_ENGINE_REL:
+                        need(info.size==rec.size and _digest_exact_handle(self.api,h,info.size)==rec.sha256,"Cleanup engine bytes changed")
+                        self.api.require_default_stream(h,False);self._acl_inherited(h,False)
+                        final=self.api.inspect(h,False)
+                        need(identity(final)==rec.identity and final.size==rec.size,"Cleanup engine identity changed")
+                    else:
+                        need(info.size==rec.size and sha(self.api.read_exact(h,info.size))==rec.sha256,"Cleanup bytes changed")
                 self.api.delete_owned(h)
             del self.records[rel]
         need(not self.pending,"Unqualified writer outputs; scratch preserved")

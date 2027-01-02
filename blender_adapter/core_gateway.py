@@ -85,3 +85,11 @@ plan_lods = _lod.plan_lods
 LODLevel = _lod.LODLevel
 validate_cuboid_lod_budget = _lod.validate_cuboid_lod_budget
 CUBOID_MIN_TRIANGLES = _lod.CUBOID_MIN_TRIANGLES
+
+# Explicit versioned Avian Walk; legacy provider and old registry stay unchanged.
+_avian_walk_revision = import_module(_core_name + '.providers.avian_walk_revision')
+AVIAN_WALK_REVISION_PROPERTY = _avian_walk_revision.AVIAN_WALK_REVISION_PROPERTY
+AVIAN_WALK_V2 = _avian_walk_revision.AVIAN_WALK_V2
+supports_revised_avian_walk = _avian_walk_revision.supports_revised_avian_walk
+supports_prepared_v2_default_walk = _avian_walk_revision.supports_prepared_v2_default_walk
+generate_versioned_avian_walk = _avian_walk_revision.generate_versioned_avian_walk

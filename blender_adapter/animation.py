@@ -123,11 +123,18 @@ def validate_clip_destination(root):
         raise ValueError('Existing animation preserved. Use a fresh rig or keep the artist action active.')
 
 
-def _add_clip(root, scene, clip, suffix, capability, strength):
+def _add_clip(root, scene, clip, suffix, capability, strength, *, avian_walk_revision=None):
     import bpy
     from mathutils import Vector, Quaternion, Matrix
 
     provider = provider_for(root)
+    if avian_walk_revision is not None:
+        from .core import AVIAN_WALK_V2, supports_prepared_v2_default_walk
+        from .workflow import _saved_values
+        if (provider.key != 'avian' or capability != 'locomotion' or suffix != 'Walk'
+                or type(avian_walk_revision) is not str or avian_walk_revision != AVIAN_WALK_V2
+                or not supports_prepared_v2_default_walk(clip.duration, strength, _saved_values(provider, root))):
+            raise ValueError('Invalid generated Avian Walk revision or profile')
     rig = _rig(root)
     data = rig.animation_data
     if generated_action(root, suffix) is not None:
@@ -163,6 +170,9 @@ def _add_clip(root, scene, clip, suffix, capability, strength):
         action[_GENERATED_CLIP] = suffix
         action[_EXPORT_NAME] = suffix
         action[_STRENGTH] = float(strength)
+        if avian_walk_revision is not None:
+            from .core import AVIAN_WALK_REVISION_PROPERTY
+            action[AVIAN_WALK_REVISION_PROPERTY] = avian_walk_revision
         from .canine_identity import bind_new_action_to_recipe
         bind_new_action_to_recipe(root, action)
         modes = {bone.name: bone.rotation_mode for bone in rig.pose.bones}
@@ -273,10 +283,31 @@ def locomotion_clip_name(provider):
     return name or 'Walk'
 
 
-def add_locomotion(root, scene, duration=1.2, strength=1.0):
+def can_generate_revised_avian_walk(root, duration, strength):
+    # Cheap eligibility only; full destination validation occurs on invocation.
+    from .core import supports_prepared_v2_default_walk
+    from .workflow import _saved_values
+    try:
+        provider = provider_for(root)
+        return (provider.key == 'avian'
+                and supports_prepared_v2_default_walk(duration, strength, _saved_values(provider, root))
+                and _rig(root) is not None and generated_action(root, 'Walk') is None)
+    except (ValueError, TypeError, RuntimeError):
+        return False
+
+
+def add_locomotion(root, scene, duration=1.2, strength=1.0, *, avian_walk_revision=None):
     provider = provider_for(root)
     if not getattr(provider, 'supports_locomotion', False):
         raise ValueError(provider.label + ' does not support locomotion animation.')
+    if avian_walk_revision is not None:
+        from .core import AVIAN_WALK_V2, generate_versioned_avian_walk
+        from .workflow import _saved_values
+        if type(avian_walk_revision) is not str or avian_walk_revision != AVIAN_WALK_V2 or not can_generate_revised_avian_walk(root, duration, strength):
+            raise ValueError('Explicit revised Avian Walk requires the exact default profile, controls and a fresh Walk.')
+        validate_clip_destination(root)
+        clip = generate_versioned_avian_walk(duration, strength, _saved_values(provider, root), AVIAN_WALK_V2)
+        return _add_clip(root, scene, clip, 'Walk', 'locomotion', strength, avian_walk_revision=AVIAN_WALK_V2)
     return _add_clip(
         root,
         scene,

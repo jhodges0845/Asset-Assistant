@@ -36,7 +36,8 @@ def _release_entries(root):
         entries.append((source, Path("humanoid_blender/avian_grid_runtime") / name))
     for name in ("registry.json",
                  "profiles/avian-v17-default-source-grid/grid-profile.json",
-                 "profiles/avian-v17-lean-torso-source-grid/grid-profile.json"):
+                 "profiles/avian-v17-lean-torso-source-grid/grid-profile.json",
+                 "profiles/avian-v2-default-source-grid/grid-profile.json"):
         source = root / "blender_adapter" / "avian_grid_data" / name
         entries.append((source, Path("humanoid_blender/avian_grid_data") / name))
     entries.extend((

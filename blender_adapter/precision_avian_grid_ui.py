@@ -54,6 +54,41 @@ class HUMANOID_OT_disable_avian_prepared_scene(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HUMANOID_OT_generate_revised_avian_walk(bpy.types.Operator):
+    bl_idname="humanoid.generate_revised_avian_walk"
+    bl_label="Generate Revised Avian Walk (Experimental)"
+    bl_description="Create the revised Walk only on the exact default Avian preset with no existing Walk. Existing actions remain untouched."
+    bl_options={"REGISTER","UNDO"}
+
+    @classmethod
+    def poll(cls,context):
+        if not _avian_context(context) or not host.revised_default_available():
+            return False
+        from .animation import can_generate_revised_avian_walk
+        settings=context.scene.humanoid_settings
+        return can_generate_revised_avian_walk(_character(context),settings.walk_duration,settings.walk_strength)
+
+    def execute(self,context):
+        if not self.poll(context):
+            self.report({"ERROR"},"Revised Walk requires the enabled exact default preset and a fresh Walk")
+            return {"CANCELLED"}
+        from .animation import add_locomotion
+        from .core import AVIAN_WALK_V2
+        settings=context.scene.humanoid_settings
+        try:
+            _,end=add_locomotion(_character(context),context.scene,settings.walk_duration,settings.walk_strength,
+                                 avian_walk_revision=AVIAN_WALK_V2)
+        except (ValueError,TypeError,RuntimeError,OSError) as exc:
+            self.report({"ERROR"},str(exc));return {"CANCELLED"}
+        if settings.idle_set_range:
+            context.scene.frame_end=end
+            context.scene.use_preview_range=False
+        context.scene.frame_set(context.scene.frame_start)
+        settings.validation_results.clear()
+        self.report({"INFO"},"Revised default Avian Walk created. Ordinary Walk generation is unchanged.")
+        return {"FINISHED"}
+
+
 class HUMANOID_OT_export_avian_prepared_scene(bpy.types.Operator,ExportHelper):
     bl_idname="humanoid.export_avian_prepared_scene"
     bl_label="Export Prepared Avian Scene (Experimental)"
@@ -84,6 +119,8 @@ def draw(layout,context):
     box.label(text="Exact original or optional lean preset: Walk, Idle, Flight.")
     box.label(text="Windows Blender 5.2.1 / Godot 4.8 standard only.")
     if host.available():
+        if HUMANOID_OT_generate_revised_avian_walk.poll(context):
+            box.operator(HUMANOID_OT_generate_revised_avian_walk.bl_idname)
         box.operator(HUMANOID_OT_export_avian_prepared_scene.bl_idname,text="Export Prepared Scene (.scn)",icon="EXPORT")
         box.operator(HUMANOID_OT_disable_avian_prepared_scene.bl_idname)
     else:
@@ -97,7 +134,7 @@ def _clear_on_load(_dummy):
     host.disable_session()
 
 
-_CLASSES=(HUMANOID_OT_enable_avian_prepared_scene,HUMANOID_OT_disable_avian_prepared_scene,HUMANOID_OT_export_avian_prepared_scene)
+_CLASSES=(HUMANOID_OT_enable_avian_prepared_scene,HUMANOID_OT_disable_avian_prepared_scene,HUMANOID_OT_generate_revised_avian_walk,HUMANOID_OT_export_avian_prepared_scene)
 
 
 def register():

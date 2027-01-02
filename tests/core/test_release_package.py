@@ -21,9 +21,10 @@ class ReleasePackageTests(unittest.TestCase):
 
             with ZipFile(output) as archive:
                 expected_data={
-                    "humanoid_blender/avian_grid_data/registry.json":"6be2e6035956dc0c75dc8017248574ffaa2e86a8cb3caa836c3ef3869d49191a",
+                    "humanoid_blender/avian_grid_data/registry.json":"a7b47bdbb8a95c865436e90f5d1b7629d568671900b0e9e1d7ea867360ddbfc0",
                     "humanoid_blender/avian_grid_data/profiles/avian-v17-default-source-grid/grid-profile.json":"9078f3452489f8d489811150002d838e2f4ef05cf341d0e9f378d9cba162deb6",
                     "humanoid_blender/avian_grid_data/profiles/avian-v17-lean-torso-source-grid/grid-profile.json":"c73a062a1a975edbeb335bd3d3384989e1fb9ba40a7d68cfcc62ed920e6b1c7e",
+                    "humanoid_blender/avian_grid_data/profiles/avian-v2-default-source-grid/grid-profile.json":"f9d931c4133e86277fc7429c9e8be700e26777ad188e0152f266aa02d0bdfee6",
                 }
                 expected_scripts={
                     "humanoid_blender/avian_grid_runtime/canine_import.gd":"42c86310694f9c649d6c968f61fbfecad16da0f6d7d0da618c1a4fa51e385074",
