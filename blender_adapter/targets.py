@@ -91,19 +91,26 @@ def _stage_generated_animation_tracks(root, *, zero_start=False, actions=None, b
         for action in actions:
             clip_name = clip_export_name(action)
             if zero_start:
+                # The source clip ID is stable even if the user renames its export.
+                exact_run = (root.get('object_type') == 'human'
+                             and root.get('asset_assistant_source') == 'GENERATED'
+                             and action.get('asset_assistant_generated') is True
+                             and action.get('asset_assistant_clip') == 'Run'
+                             and not bindings)
                 action = action.copy()
                 copies.append(action)
                 offset = action.frame_range[0]
                 slots = tuple(action.slots) if hasattr(action, 'slots') else (None,)
+                from .gltf_animation import densify_linear_quaternions, finish_generated_curve
                 for slot in slots:
-                    for curve in action_curves(action, slot):
+                    curves = action_curves(action, slot)
+                    for curve in curves:
                         for key in curve.keyframe_points:
                             key.co.x -= offset
                             key.handle_left.x -= offset
                             key.handle_right.x -= offset
-                        curve.update()
-                    from .gltf_animation import densify_linear_quaternions
-                    densify_linear_quaternions(action_curves(action, slot))
+                        finish_generated_curve(curve, exact_run=exact_run)
+                    densify_linear_quaternions(curves, exact_run=exact_run)
                 if action.use_frame_range:
                     action.frame_start -= offset
                     action.frame_end -= offset
