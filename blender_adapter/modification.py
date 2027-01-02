@@ -322,7 +322,31 @@ def apply_metadata_modification(root, plan):
     return inspect_generated_asset(root)
 
 
-def _staged_asset(root, provider, values, snapshot):
+def _uniform_box_material(root):
+    """Preserve one unchanged artist-owned material across a Box topology replacement."""
+    meshes = [obj for obj in root.children if obj.type == "MESH"]
+    if len(meshes) != 1:
+        raise ValueError("Box material preservation requires one base mesh; nothing was changed.")
+    mesh = meshes[0]
+    slots = tuple(mesh.material_slots)
+    if (mesh.data.users != 1 or len(slots) != 1 or len(mesh.data.materials) != 1
+            or slots[0].link != "DATA" or slots[0].material is None
+            or mesh.data.materials[0] != slots[0].material
+            or any(face.material_index != 0 for face in mesh.data.polygons)):
+        raise ValueError("Box material preservation requires one uniformly assigned data material; "
+                         "multi-slot, shared, override or ambiguous assignments are unchanged.")
+    return slots[0].material
+
+
+def _preserved_static_material(root, provider, snapshot):
+    if not snapshot.has_materials or getattr(provider, "supports_materials", False):
+        return None
+    if provider.key != "box" or snapshot.has_rig or snapshot.has_animations:
+        raise ValueError("Material preservation is not supported for this provider state; nothing was changed.")
+    return _uniform_box_material(root)
+
+
+def _staged_asset(root, provider, values, snapshot, preserved_material=None):
     """Build replacement generated components before touching the live asset."""
     import bpy
     from .adapter import create_character
@@ -335,7 +359,7 @@ def _staged_asset(root, provider, values, snapshot):
         if not callable(semantic_mesh):
             raise ValueError("Provider cannot reapply the stored semantic patch.")
         mesh = semantic_mesh(mesh, values, snapshot.semantic_operations)
-    materials = provider.materials(values) if snapshot.has_materials else ()
+    materials = provider.materials(values) if snapshot.has_materials and getattr(provider, "supports_materials", False) else ()
     skeleton = None
     weights = None
     if snapshot.has_rig:
@@ -350,6 +374,19 @@ def _staged_asset(root, provider, values, snapshot):
         skin_weights=weights,
         materials=materials,
     )
+    if preserved_material is not None:
+        try:
+            meshes = [obj for obj in staged.children if obj.type == "MESH"]
+            if len(meshes) != 1 or len(meshes[0].material_slots) or meshes[0].data.users != 1:
+                raise ValueError("Staged Box cannot preserve its original material safely.")
+            meshes[0].data.materials.append(preserved_material)
+            for face in meshes[0].data.polygons:
+                face.material_index = 0
+            if _uniform_box_material(staged) != preserved_material:
+                raise RuntimeError("Staged Box material identity mismatch.")
+        except Exception:
+            _remove_staged_root(staged)
+            raise
     staged["object_type"] = provider.key
     from .canine_identity import preserve_recipe_on_staged_asset
     preserve_recipe_on_staged_asset(root, staged)
@@ -399,7 +436,8 @@ def apply_parameter_modification(root, plan):
     provider = provider_for_asset(root)
     values = snapshot.parameter_values()
     values.update(dict(plan.requested_parameter_changes))
-    staged, expected_mesh = _staged_asset(root, provider, values, snapshot)
+    preserved_material = _preserved_static_material(root, provider, snapshot)
+    staged, expected_mesh = _staged_asset(root, provider, values, snapshot, preserved_material)
 
     old_meshes = [obj for obj in root.children if obj.type == "MESH"]
     old_rigs = [obj for obj in root.children if obj.type == "ARMATURE"]
@@ -477,7 +515,10 @@ def apply_parameter_modification(root, plan):
             raise RuntimeError("Replacement geometry failed post-apply ownership validation.")
         if snapshot.has_rig and not result.owns_rig:
             raise RuntimeError("Replacement rig failed post-apply ownership validation.")
-        if snapshot.has_materials and not result.owns_materials:
+        if preserved_material is not None:
+            if not result.has_materials or _uniform_box_material(root) != preserved_material:
+                raise RuntimeError("Replacement Box failed exact original material preservation.")
+        elif snapshot.has_materials and not result.owns_materials:
             raise RuntimeError("Replacement materials failed post-apply ownership validation.")
         if snapshot.has_animations and not result.owns_animations:
             raise RuntimeError("Generated animations failed post-apply ownership validation.")
