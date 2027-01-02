@@ -176,6 +176,10 @@ def _add_clip(root, scene, clip, suffix, capability, strength):
                 slot = None
                 curves = action.fcurves
 
+            # Preserve distinct subframe contact events on the generated Human Run.
+            # FCurve.update() merges even distinct float32 times when close enough.
+            from .gltf_animation import finish_generated_curve
+            exact_run = provider.key == 'human' and capability == 'run'
             tracks_by_bone = {track.bone: track for track in clip.tracks}
             for bone in rig.pose.bones:
                 track = tracks_by_bone.get(bone.name)
@@ -199,7 +203,7 @@ def _add_clip(root, scene, clip, suffix, capability, strength):
                         key.co = (frame, rotation[component])
                         key.interpolation = 'LINEAR'
                     curve.modifiers.new('CYCLES')
-                    curve.update()
+                    finish_generated_curve(curve, exact_run=exact_run)
 
             scale = root.get('coordinate_scale', 0.01 / scene.unit_settings.scale_length)
             for track in translations:
@@ -215,7 +219,7 @@ def _add_clip(root, scene, clip, suffix, capability, strength):
                         key.co = (frame, offset[component])
                         key.interpolation = 'LINEAR'
                     curve.modifiers.new('CYCLES')
-                    curve.update()
+                    finish_generated_curve(curve, exact_run=exact_run)
 
             for bone in rig.pose.bones:
                 bone.rotation_mode = 'QUATERNION'
