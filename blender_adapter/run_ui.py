@@ -23,7 +23,9 @@ def _select_or_generate_run(context):
         end = max(context.scene.frame_start, int(round(action.frame_range[1])) - 1)
         message = 'Run selected. Existing keys were preserved.'
     else:
-        action, end = add_run(root, context.scene, settings.run_duration, settings.run_strength)
+        fixed = getattr(provider_for(root), 'fixed_run_parameters', None)
+        timing = fixed if fixed is not None else (settings.run_duration, settings.run_strength)
+        action, end = add_run(root, context.scene, *timing)
         message = 'Run created. Press Play to preview.'
     if settings.idle_set_range:
         context.scene.frame_end = end
@@ -125,8 +127,11 @@ def prepare(ui):
         if not getattr(provider, 'supports_run', False):
             layout.label(text=provider.label + ' does not support run.')
             return
-        layout.prop(settings, 'run_duration')
-        layout.prop(settings, 'run_strength')
+        if getattr(provider, 'fixed_run_parameters', None) is not None:
+            layout.label(text='Rotary gallop: 0.55 s, in place')
+        else:
+            layout.prop(settings, 'run_duration')
+            layout.prop(settings, 'run_strength')
         layout.prop(settings, 'idle_set_range')
         existing = generated_action(root, 'Run')
         layout.operator('humanoid.select_animation_clip',
@@ -135,7 +140,10 @@ def prepare(ui):
         layout.operator('screen.animation_play', text='Play / Pause', icon='PLAY')
         layout.label(text=('Existing generated keys are preserved.' if existing
                            else 'Creates a separate editable action.'))
-        layout.label(text='All generated clips are exported together.')
+        if getattr(provider, 'fixed_run_parameters', None) is None:
+            layout.label(text='All generated clips are exported together.')
+        else:
+            layout.label(text='Managed export for this preview is not enabled.')
         layout.label(text='Artist actions, NLA and drivers are never overwritten.')
 
     ui.HUMANOID_PT_animations.draw = animation_draw

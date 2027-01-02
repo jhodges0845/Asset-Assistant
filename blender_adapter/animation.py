@@ -294,10 +294,15 @@ def add_flight(root, scene, duration=1.2, strength=1.0):
     return _add_clip(root, scene, provider.flight(duration, strength), 'Flight', 'flight', strength)
 
 
-def add_run(root, scene, duration=0.72, strength=1.0):
+def add_run(root, scene, duration=None, strength=1.0):
     provider = provider_for(root)
     if not getattr(provider, 'supports_run', False):
         raise ValueError(provider.label + ' does not support run animation.')
+    if provider.key == 'quadruped_v18_preview':
+        from .canine_gallop_action import generate_run
+        return generate_run(root, scene, provider, duration, strength)
+    if duration is None:
+        duration = .72
     return _add_clip(root, scene, _provider_motion(provider, root, 'run', duration, strength), 'Run', 'run', strength)
 
 

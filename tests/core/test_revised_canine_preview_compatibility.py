@@ -77,7 +77,10 @@ class RevisedPreviewCompatibilityTests(unittest.TestCase):
                     with self.subTest(preset=preset, other=other), self.assertRaises(ValueError):
                         new.skin_weights(meshes[other], {'body_preset': preset})
         self.assertTrue(new.supports_rig and new.uses_skin_weights)
-        self.assertFalse(new.supports_idle or new.supports_locomotion or new.supports_run or new.supports_materials)
+        self.assertTrue(new.supports_run)
+        self.assertEqual(new.fixed_run_parameters, (.55, 1.))
+        self.assertFalse(old.supports_run)
+        self.assertFalse(new.supports_idle or new.supports_locomotion or new.supports_materials)
         self.assertEqual(new.semantic_apply_capabilities, ())
         for bad in ({}, {'body_preset': 'custom'}, {'body_preset': 18},
                     {'body_preset': 'standard', 'body_width_cm': 20}):

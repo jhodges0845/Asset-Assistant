@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Explicitly opt-in, neutral/manual-rig-only canine preview.
+"""Opt-in canine preview providers for the three stock body presets.
 
-Only three complete-neutral specimens are qualified. This intentionally does not
-advertise v16 dimensional or semantic transformations, generated clips or export.
+The original preview is neutral/manual-rig only. The revised preview also
+supports a managed Run; neither preview provides managed export or legacy gaits.
 """
 from functools import lru_cache
+from dataclasses import dataclass
+from math import isfinite
 from .base import Parameter
 from .quadruped import QUADRUPED_SEMANTIC_TARGETS
 from .quadruped_preview_geometry import build_complete
@@ -69,7 +71,35 @@ class QuadrupedPreviewProvider:
         return weights
 
 
+@dataclass(frozen=True)
+class EditableCanineRun:
+    """Editable pose-channel clip, evaluated at the host's requested frame rate."""
+    preset: str
+    duration: float = .55
+
+    def channels(self, frame_start, fps):
+        from ..animation.canine_gallop.graph import editable_graph
+        return editable_graph(self.preset, frame_start, self.duration * fps)
+
+
 class QuadrupedRevisedPreviewProvider(QuadrupedPreviewProvider):
+    # Authored only on a fresh explicit v18 rig. Legacy canine, generic import,
+    # other gaits and managed export keep their separate capability gates.
+    supports_run = True
+    fixed_run_parameters = (.55, 1.0)
+
+    animation_uses_parameters = True
+
+    def run(self, duration=.55, strength=1., values=None):
+        if not (isfinite(duration) and abs(duration - .55) <= 1.e-6 and
+                isfinite(strength) and abs(strength - 1.) <= 1.e-6):
+            raise ValueError('The revised canine gallop requires 0.55 seconds and full strength.')
+        if values is None:
+            values = {'body_preset': 'standard'}
+        if set(values) != {'body_preset'} or values['body_preset'] not in PREVIEW_PRESETS:
+            raise ValueError('Choose Standard, Tall or Compact for this gallop.')
+        return EditableCanineRun(values['body_preset'])
+
     key=REVISED_PREVIEW_KEY
     label='Quadruped (Revised Experimental Preview)'
     parameters=(Parameter('body_preset','Qualified Body Preset','standard',0,0,(
