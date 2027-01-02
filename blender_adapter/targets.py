@@ -356,8 +356,11 @@ class BlenderOutputAdapter:
     def inspect(self, objects, context):
         return inspect_objects(objects, require_manifold_geometry=self.profile.require_manifold_geometry)
 
+    def _recipe_issues(self, root, context):
+        return recipe_export_issues(root)
+
     def validate(self, root, context):
-        identity_issues = recipe_export_issues(root)
+        identity_issues = self._recipe_issues(root, context)
         if identity_issues:
             return identity_issues
         context.view_layer.update()
@@ -496,6 +499,7 @@ class BlenderOutputAdapter:
 
 
 class GodotAdapter(BlenderOutputAdapter):
+    revised_gallop_glb = False
     target_key = "GODOT"
     default_extension = ".glb"
     extensions = (".glb", ".gltf")
@@ -510,8 +514,26 @@ class GodotAdapter(BlenderOutputAdapter):
                     export_frame_range=False, export_force_sampling=True,
                     export_nla_strips=True, export_texcoords=True, export_normals=True)
 
+    def _recipe_issues(self, root, context):
+        ordinary = recipe_export_issues(root)
+        if not self.revised_gallop_glb:
+            return ordinary
+        from .canine_gallop_export import eligibility_issues
+        return eligibility_issues(root, context, self.profile.asset_use)
+
     def write(self, options, root, context):
-        return _export_gltf(options, root)
+        ordinary = recipe_export_issues(root)
+        if not self.revised_gallop_glb:
+            if ordinary:
+                raise ValueError("; ".join(issue.message for issue in ordinary))
+            return _export_gltf(options, root)
+        from .canine_gallop_export import eligibility_issues
+        issues = eligibility_issues(root, context, self.profile.asset_use,
+                                   path=Path(options["filepath"]))
+        if issues:
+            raise ValueError("; ".join(issue.message for issue in issues))
+        from .canine_stock_glb import write_owned_gallop_glb
+        return write_owned_gallop_glb(options, root, context, _export_gltf)
 
 
 class FBXAdapter(BlenderOutputAdapter):

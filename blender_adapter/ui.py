@@ -87,9 +87,11 @@ class HUMANOID_PG_settings(bpy.types.PropertyGroup):
         ("UNREAL", "Unreal Engine (.fbx)", "Meshes, materials, rig and animation in FBX"),
         ("CURA", "Cura (.stl)", "Current pose as a closed solid in millimetres"),
     ])
-    godot_format: EnumProperty(name="File Format", default="GLB", items=[
+    godot_format: EnumProperty(name="File Format", default="GLB", update=_clear_report, items=[
         ("GLB", "GLB (.glb)", "One portable file with embedded resources"),
         ("GLTF_SEPARATE", "Separate glTF (.gltf)", "JSON with external binary and texture files; use an empty folder"),
+        ("REVISED_GALLOP_GLB", "Revised Quadruped Run (.glb)",
+         "Export the original generated gallop curves; Godot default import does not preserve their timing or loop"),
     ])
     last_export: StringProperty()
     target: PointerProperty(name="Object", type=bpy.types.Object, poll=_character_poll, update=_clear_report)
@@ -321,7 +323,9 @@ def _output_adapter(context):
                           require_textures=settings.require_textures if settings.output_target != 'CURA' else False)
     # The picker and suffixless exports share this default. An explicit supported
     # filename still wins, including for existing scripts and saved workflows.
-    if settings.output_target == 'GODOT' and settings.godot_format == 'GLTF_SEPARATE':
+    if settings.output_target == 'GODOT' and settings.godot_format == 'REVISED_GALLOP_GLB':
+        adapter.revised_gallop_glb = True
+    elif settings.output_target == 'GODOT' and settings.godot_format == 'GLTF_SEPARATE':
         adapter.default_extension = '.gltf'
     return adapter
 
