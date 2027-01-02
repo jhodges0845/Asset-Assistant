@@ -16,6 +16,59 @@ def preview_geometry_exact(root, provider, values):
     return _preview_geometry_exact(root, provider, values, permit_material=False)
 
 
+
+def _stock_gallop_material_signature(material, shader, output):
+    """Check the supported 5.2.1 surface without creating or editing datablocks.
+
+    The digest describes factory socket defaults, not an ID property on the
+    source. Node layout, labels and datablock names are not appearance.
+    """
+    import hashlib
+    import json
+    import math
+    import struct
+
+    def value(v):
+        if v is None or isinstance(v, (str, bool, int)):
+            return v
+        if isinstance(v, float):
+            if not math.isfinite(v):
+                raise ValueError("Non-finite material value")
+            return struct.pack(">f", v).hex()
+        if hasattr(v, "bl_rna") or not hasattr(v, "__len__") or len(v) > 16:
+            raise ValueError("Unsupported material socket")
+        return [value(x) for x in v]
+
+    try:
+        tree = material.node_tree
+        if (material.override_library or tree.library or tree.override_library
+                or shader.parent is not None or output.parent is not None
+                or not all(link.is_valid and not link.is_muted for link in tree.links)):
+            return None
+        nodes = (shader, output)
+        render = ("surface_render_method", "use_transparency_overlap",
+                  "use_screen_refraction", "show_transparent_back", "displacement_method",
+                  "use_backface_culling_shadow", "use_backface_culling_lightprobe_volume")
+        row = {
+            "shader": [[n.bl_idname, [[s.identifier, s.bl_idname, bool(s.enabled),
+                        bool(s.is_linked), value(getattr(s, "default_value", None))]
+                       for s in n.inputs]] for n in nodes],
+            "node_properties": [shader.distribution, shader.subsurface_method, output.target],
+            "viewport": [value(tuple(material.diffuse_color)), value(material.roughness),
+                         value(material.metallic), bool(material.use_backface_culling)],
+            "render_settings": {k: value(getattr(material, k)) for k in render
+                                if hasattr(material, k)},
+        }
+        encoded = json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        return hashlib.sha256(encoded).hexdigest()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+# The supported, texture-free Add Missing Materials surface in Blender 5.2.1.
+_STOCK_GALLOP_MATERIAL = "57de2d77964b8016365016301f87d8912d9e447e5b98291c2d7ddaee2c549b66"
+
+
 def _ordinary_empty_material_indices(ob):
     """Accept only the default single-slot assignment written by Add Missing Materials."""
     data = ob.data
@@ -37,9 +90,7 @@ def _ordinary_empty_material_indices(ob):
     if (link.from_node != shader or link.to_node != output or link.from_socket.name != "BSDF"
             or link.to_socket.name != "Surface" or any(i.is_linked for i in shader.inputs)):
         return False
-    if (max(abs(x-y) for x,y in zip(shader.inputs["Base Color"].default_value, (.55,.55,.55,1.))) > 1e-6
-            or abs(shader.inputs["Roughness"].default_value - .65) > 1e-6
-            or shader.inputs["Metallic"].default_value != 0):
+    if _stock_gallop_material_signature(material, shader, output) != _STOCK_GALLOP_MATERIAL:
         return False
     attribute = data.attributes.get("material_index")
     return (attribute is not None and attribute.domain == "FACE"

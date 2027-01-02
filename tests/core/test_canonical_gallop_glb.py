@@ -168,3 +168,56 @@ class CanonicalGallopGLB(unittest.TestCase):
              patch("blender_adapter.targets._export_gltf", return_value={"FINISHED"}) as writer:
             self.assertEqual(adapter.write({"filepath": "stable.glb"}, None, None), {"FINISHED"})
             writer.assert_called_once_with({"filepath": "stable.glb"}, None)
+
+
+class GallopMenuAndMaterial(unittest.TestCase):
+    def test_registered_path_normalization_and_explicit_format(self):
+        from blender_adapter.targets import GodotAdapter
+        from blender_adapter.canine_gallop_export import eligibility_issues
+        from types import SimpleNamespace
+
+        adapter = object.__new__(GodotAdapter)
+        adapter.revised_gallop_glb = True
+        for path in ("animal.GLB", "animal.glb", "animal"):
+            options = adapter.export_options(path)
+            self.assertEqual(Path(options["filepath"]).name, "animal.glb")
+            self.assertEqual(options["export_format"], "GLB")
+        with patch("blender_adapter.canine_identity.asset_recipe_identity", return_value="canine/18/rig-18"), \
+             patch("blender_adapter.canine_identity.provider_for_asset",
+                   return_value=SimpleNamespace(key="quadruped_v18_preview")):
+            issues = eligibility_issues({"body_preset": "standard"}, None, "ANIMATED", path=Path("animal.gltf"))
+            self.assertEqual(len(issues), 1)
+            self.assertIn("Use Godot, Animated, and a GLB", issues[0].message)
+
+    def test_material_signature_reads_all_sockets_and_relevant_render_flags(self):
+        from blender_adapter.quadruped_preview_ownership import _stock_gallop_material_signature as sign
+        from types import SimpleNamespace as Obj
+
+        def socket(name, val):
+            return Obj(identifier=name, bl_idname="NodeSocketFloat", enabled=True,
+                       is_linked=False, default_value=val)
+
+        sockets = [socket("Emission Strength", 1.), socket("Coat Weight", 0.), socket("IOR", 1.5)]
+        shader = Obj(bl_idname="ShaderNodeBsdfPrincipled", parent=None, inputs=sockets,
+                     distribution="MULTI_GGX", subsurface_method="RANDOM_WALK")
+        out = Obj(bl_idname="ShaderNodeOutputMaterial", parent=None, inputs=[], target="ALL")
+        link = Obj(is_valid=True, is_muted=False)
+        tree = Obj(library=None, override_library=None, links=[link])
+        mat = Obj(node_tree=tree, override_library=None, diffuse_color=[.8,.8,.8,1.], roughness=.4,
+                  metallic=0., use_backface_culling=False, displacement_method="BUMP")
+        clean = sign(mat, shader, out)
+        self.assertRegex(clean, r"^[0-9a-f]{64}$")
+        for s in sockets:
+            val = s.default_value
+            s.default_value += .125
+            self.assertNotEqual(sign(mat, shader, out), clean)
+            s.default_value = val
+        for obj, field, new in ((tree, "library", object()), (mat, "use_backface_culling", True),
+                                (mat, "displacement_method", "BOTH"), (link, "is_muted", True),
+                                (out, "target", "CYCLES"), (shader, "distribution", "GGX")):
+            prev = getattr(obj, field)
+            setattr(obj, field, new)
+            self.assertNotEqual(sign(mat, shader, out), clean)
+            setattr(obj, field, prev)
+        shader.label = "Layout note"  # presentation-only, not a surface change
+        self.assertEqual(sign(mat, shader, out), clean)
