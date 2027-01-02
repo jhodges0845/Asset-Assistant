@@ -12,14 +12,56 @@ def _original_collection(root, obj):
 
 
 def preview_geometry_exact(root, provider, values):
+    """Destructive Modify still accepts only a completely untouched neutral mesh."""
+    return _preview_geometry_exact(root, provider, values, permit_material=False)
+
+
+def _ordinary_empty_material_indices(ob):
+    """Accept only the default single-slot assignment written by Add Missing Materials."""
+    data = ob.data
+    if len(data.materials) != 1 or data.materials[0] is None or len(ob.material_slots) != 1:
+        return False
+    slot = ob.material_slots[0]
+    if slot.link != "DATA" or slot.material != data.materials[0]:
+        return False
+    material = data.materials[0]
+    tree = material.node_tree
+    if (material.library or material.animation_data or tree is None or tree.animation_data
+            or len(tree.nodes) != 2 or len(tree.links) != 1):
+        return False
+    shader = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
+    if shader is None or output is None or shader.mute or output.mute or not output.is_active_output:
+        return False
+    link = tree.links[0]
+    if (link.from_node != shader or link.to_node != output or link.from_socket.name != "BSDF"
+            or link.to_socket.name != "Surface" or any(i.is_linked for i in shader.inputs)):
+        return False
+    if (max(abs(x-y) for x,y in zip(shader.inputs["Base Color"].default_value, (.55,.55,.55,1.))) > 1e-6
+            or abs(shader.inputs["Roughness"].default_value - .65) > 1e-6
+            or shader.inputs["Metallic"].default_value != 0):
+        return False
+    attribute = data.attributes.get("material_index")
+    return (attribute is not None and attribute.domain == "FACE"
+            and attribute.data_type == "INT" and len(attribute.data) == len(data.polygons)
+            and all(row.value == 0 for row in attribute.data)
+            and all(face.material_index == 0 for face in data.polygons))
+
+
+def _preview_geometry_exact(root, provider, values, *, permit_material):
     meshes=[o for o in root.children if o.type=='MESH']
     if len(meshes)!=1:return False
     ob=meshes[0]
-    if ob.data.shape_keys or ob.animation_data or ob.constraints or ob.data.materials:return False
+    if ob.data.shape_keys or ob.animation_data or ob.constraints or (ob.data.materials and not permit_material):return False
     if ob.data.color_attributes or ob.children or ob.data.users!=1:return False
     if not _original_collection(root,ob):return False
     if set(ob.keys())-{'part_name','body_part'} or ob.data.keys():return False
-    if set(a.name for a in ob.data.attributes)-_BASE_ATTRIBUTES:return False
+    extra = {a.name for a in ob.data.attributes} - _BASE_ATTRIBUTES
+    if permit_material:
+        if extra != {"material_index"} or not _ordinary_empty_material_indices(ob):
+            return False
+    elif extra:
+        return False
     if ob.data.has_custom_normals or any(p.use_smooth or p.material_index for p in ob.data.polygons):return False
     if any(e.use_edge_sharp or e.use_seam for e in ob.data.edges):return False
     rigs=[o for o in root.children if o.type=='ARMATURE']
@@ -40,18 +82,26 @@ def preview_geometry_exact(root, provider, values):
 
 
 def preview_rig_exact(root,provider,values):
+    """Destructive Modify still accepts only the exact neutral/unanimated rig."""
+    return _preview_rig_exact(root, provider, values, owned_action=None)
+
+
+def _preview_rig_exact(root,provider,values,*,owned_action):
     rigs=[o for o in root.children if o.type=='ARMATURE']
     meshes=[o for o in root.children if o.type=='MESH']
     if len(rigs)!=1 or len(meshes)!=1:return False
     rig,ob=rigs[0],meshes[0]
-    if rig.animation_data or rig.constraints or rig.children or rig.data.users!=1:return False
+    data = rig.animation_data
+    if owned_action is None and data is not None:return False
+    if owned_action is not None and (data is None or data.action!=owned_action or data.nla_tracks or data.drivers):return False
+    if rig.constraints or rig.children or rig.data.users!=1:return False
     if not _original_collection(root,rig):return False
     if set(rig.keys())-{'asset_assistant_rig_id','asset_assistant_canine_recipe_identity'} or rig.data.keys():return False
     if rig.data.animation_data or rig.data.collections:return False
     if any(b.constraints or b.custom_shape or b.keys() for b in rig.pose.bones):return False
     if any(b.keys() for b in rig.data.bones):return False
     if any(g.lock_weight for g in ob.vertex_groups):return False
-    if any(abs(b.matrix_basis[i][j]-float(i==j))>1e-7 for b in rig.pose.bones for i in range(4) for j in range(4)):return False
+    if owned_action is None and any(abs(b.matrix_basis[i][j]-float(i==j))>1e-7 for b in rig.pose.bones for i in range(4) for j in range(4)):return False
     if any(abs(rig.matrix_basis[i][j]-float(i==j))>1e-7 for i in range(4) for j in range(4)):return False
     expected=provider.skeleton(dict(values));scale=root.get('coordinate_scale')
     if not isinstance(scale,(int,float)) or scale<=0:return False
