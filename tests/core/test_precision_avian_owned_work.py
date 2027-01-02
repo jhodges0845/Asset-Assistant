@@ -134,6 +134,89 @@ class AvianOwnedWorkTests(unittest.TestCase):
             self.assertEqual(owned.records,{})
             self.assertEqual(list(work.path.iterdir()),[])
 
+        self._exercise_verified_engine_lifecycle()
+
+    def _exercise_verified_engine_lifecycle(self):
+        """Real small synthetic held files; do not execute an engine or touch user files."""
+        import hashlib
+        from object_core.precision_owned_scratch import open_owned_scratch
+        from object_core.precision_owned_scratch_win32 import _PrivateAcl
+        from object_core.precision_avian_owned_work import AvianOwnedWork, verify_large_executable_pin
+        from object_core.precision_win32_io import FileSafetyError
+        # Cross a streaming chunk boundary with deterministic varied bytes.
+        original_bytes = bytes(range(256)) * 4096 + b"owned engine stream test"
+        size = len(original_bytes)
+        digest = hashlib.sha256(original_bytes).hexdigest()
+        wrong_digest = hashlib.sha256(b"wrong synthetic digest").hexdigest()
+        engine_name = "Godot_v4.8-stable_win64.exe"
+        rel = "engine/" + engine_name
+        with owned_test_temp() as temp, ExitStack() as stack, open_owned_scratch(temp) as lease:
+            source_dir = temp / "synthetic-original"
+            source_dir.mkdir()
+            source = source_dir / engine_name
+            source.write_bytes(original_bytes)
+            with ExitStack() as held:
+                verify_large_executable_pin(source, digest, size, held)
+                with self.assertRaises(OSError):
+                    source.write_bytes(b"original must be held")
+                self.assertEqual(source.read_bytes(), original_bytes)
+            for wrong_size, wrong_hash in ((size-1, digest), (size, wrong_digest)):
+                with ExitStack() as held, self.assertRaises(FileSafetyError):
+                    verify_large_executable_pin(source, wrong_hash, wrong_size, held)
+            self.assertEqual(source.read_bytes(), original_bytes)
+            work = lease._child("engine-work", True, acl=_PrivateAcl(stack, layout="atomic_directory"))
+            owned = AvianOwnedWork(lease, work, ("engine",), (rel,), engine_source=source)
+            owned.mkdir("engine")
+            copied = work.path / rel
+            with self.assertRaises(FileSafetyError):
+                owned.copy_engine(size-1, digest)
+            self.assertFalse(copied.exists())
+            owned.copy_engine(size, digest)
+            self.assertEqual(owned.records[rel].size, size)
+            self.assertEqual(owned.records[rel].sha256, digest)
+            self.assertEqual(copied.read_bytes(), original_bytes)
+            with self.assertRaises(FileSafetyError):
+                owned.copy_engine(size, digest)
+            self.assertEqual(copied.read_bytes(), original_bytes)
+            with self.assertRaises(FileSafetyError):
+                with owned.locked_engine(size, wrong_digest):
+                    self.fail("wrong recorded executable digest accepted")
+            with owned.locked_engine(size, digest):
+                self.assertEqual(source.read_bytes(), copied.read_bytes())
+                for path in (source, copied):
+                    with self.assertRaises(OSError):
+                        path.write_bytes(b"held bytes must not change")
+            self.assertEqual(source.read_bytes(), original_bytes)
+            self.assertEqual(copied.read_bytes(), original_bytes)
+            # Actual same-size owned engine tamper: compare and cleanup must fail
+            # before removing any registered entry. Restore only this exact test leaf.
+            changed = b"!" + original_bytes[1:]
+            copied.write_bytes(changed)
+            with self.assertRaises(FileSafetyError):
+                with owned.locked_engine(size, digest):
+                    self.fail("modified owned executable accepted")
+            with self.assertRaises(FileSafetyError):
+                owned.cleanup()
+            self.assertEqual(copied.read_bytes(), changed)
+            self.assertEqual(source.read_bytes(), original_bytes)
+            copied.write_bytes(original_bytes)
+            # The original is independently held and compared as well.
+            source.write_bytes(changed)
+            with self.assertRaises(FileSafetyError):
+                with owned.locked_engine(size, digest):
+                    self.fail("modified original executable accepted")
+            with self.assertRaises(FileSafetyError):
+                owned.cleanup()
+            self.assertEqual(copied.read_bytes(), original_bytes)
+            self.assertEqual(source.read_bytes(), changed)
+            source.write_bytes(original_bytes)
+            owned.inventory()
+            owned.cleanup()
+            self.assertEqual(owned.records, {})
+            self.assertEqual(list(work.path.iterdir()), [])
+            self.assertTrue(source.is_file())
+            self.assertEqual(source.read_bytes(), original_bytes)
+
     def test_exact_same_size_tamper_hardlink_and_intermediate_identity(self):
         from object_core.precision_owned_scratch import open_owned_scratch
         from object_core.precision_owned_scratch_win32 import _PrivateAcl
